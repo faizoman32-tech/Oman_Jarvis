@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Jarvis Assistant"
+description = "A mobile-first personal assistant for Faiz with Malayalam and English chat, browser voice input and output, and practical support for typing centre work."
+version = "1.0.0"
+id = "artifacts/jarvis-assistant"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 19819
+
+[services.development]
+run = "pnpm --filter @workspace/jarvis-assistant run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/jarvis-assistant", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/jarvis-assistant/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "19819"
+BASE_PATH = "/"

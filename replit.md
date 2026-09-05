@@ -1,15 +1,16 @@
-# [Project name]
+# Jarvis Assistant
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+Jarvis is Faiz's mobile-first personal assistant for bilingual chat, browser voice controls, and practical typing centre support.
 
 ## Run & Operate
 
 - `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
+- `pnpm --filter @workspace/jarvis-assistant run dev` — run the Jarvis web app
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
 - `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string
+- Required env: `OPENAI_API_KEY` — server-side OpenAI key; when absent, chat returns a friendly demo-mode response
 
 ## Stack
 
@@ -22,23 +23,33 @@ _Replace the heading above with the project's name, and this line with one sente
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+- `artifacts/jarvis-assistant/src/App.tsx` — responsive chat shell, browser speech recognition, and speech synthesis
+- `artifacts/jarvis-assistant/src/index.css` — Jarvis visual system and responsive styling
+- `artifacts/api-server/src/routes/assistant.ts` — server-only OpenAI chat proxy and demo fallback
+- `lib/api-spec/openapi.yaml` — source of truth for the assistant chat contract
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+- The browser never receives `OPENAI_API_KEY`; all model calls go through the shared API server.
+- The assistant sends recent conversation history with each request, keeping Version 1 stateless and simple.
+- Voice input/output use browser-native APIs so the first version needs no audio storage or third-party voice service.
+- Missing keys return a friendly demo response instead of making the main experience unusable.
 
 ## Product
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+- English and Malayalam chat with a practical, business-focused Jarvis personality
+- Text input plus browser SpeechRecognition microphone input
+- Browser SpeechSynthesis voice replies with per-message speak controls
+- Responsive mobile/desktop console with starter prompts, retry, copy, and new conversation controls
 
 ## User preferences
 
-_Populate as you build — explicit user instructions worth remembering across sessions._
+- The user requested a dark Jarvis/Iron Man inspired interface and a practical typing-centre focus.
 
 ## Gotchas
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
+- Live OpenAI responses depend on the configured key having available quota; HTTP 429 is surfaced as a retryable live-service error.
+- SpeechRecognition support varies by browser; the composer remains available everywhere.
 
 ## Pointers
 
