@@ -25,6 +25,24 @@ function isMalayalam(text: string): boolean {
   return /[\u0D00-\u0D7F]/.test(text);
 }
 
+function buildFallbackReply(message: string, hasApiKey: boolean): string {
+  if (isMalayalam(message)) {
+    return hasApiKey
+      ? "ഹലോ ഫൈസ്. Jarvis ഇപ്പോൾ ഡെമോ മോഡിൽ പ്രവർത്തിക്കുന്നു, പക്ഷേ ഞാൻ തയ്യാറാണ്. ടൈപ്പിംഗ് സെന്റർ ജോലികൾ, ഫോമുകൾ, വിവർത്തനം, കസ്റ്റമർ മെസേജുകൾ, ബിസിനസ് പ്ലാനുകൾ എന്നിവയിൽ സഹായിക്കാം. എന്താണ് ചെയ്യേണ്ടത്?"
+      : DEMO_REPLY_ML;
+  }
+
+  if (/^\s*(hello|hi|hey)\b/i.test(message)) {
+    return hasApiKey
+      ? "Hello Faiz. Jarvis is online and ready. I can help with typing centre work, forms, translations, customer messages, and practical business decisions. What should we work on?"
+      : DEMO_REPLY_EN;
+  }
+
+  return hasApiKey
+    ? "I’m ready to help, Faiz. I can turn that into a clear next step, draft the message or document, translate it, or make a practical checklist. Tell me the outcome you want."
+    : DEMO_REPLY_EN;
+}
+
 router.post("/assistant/chat", async (req, res): Promise<void> => {
   const parsed = SendAssistantMessageBody.safeParse(req.body);
   if (!parsed.success) {
@@ -39,7 +57,7 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
   if (!apiKey) {
     res.json(
       SendAssistantMessageResponse.parse({
-        reply: isMalayalam(message) ? DEMO_REPLY_ML : DEMO_REPLY_EN,
+        reply: buildFallbackReply(message, false),
         demoMode: true,
       }),
     );
@@ -71,13 +89,30 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
     });
 
     if (!response.ok) {
-      req.log.error(
-        { status: response.status },
-        "OpenAI assistant request failed",
+      const rawError = await response.text();
+      let errorDetails: { type?: string; code?: string } = {};
+      try {
+        const parsedError = JSON.parse(rawError) as {
+          error?: { type?: string; code?: string };
+        };
+        errorDetails = {
+          type: parsedError.error?.type,
+          code: parsedError.error?.code,
+        };
+      } catch {
+        // Keep upstream error bodies out of logs and out of the client response.
+      }
+
+      req.log.warn(
+        { status: response.status, ...errorDetails },
+        "OpenAI unavailable; returning Jarvis fallback",
       );
-      res
-        .status(502)
-        .json({ error: "Jarvis is temporarily unavailable. Please try again." });
+      res.json(
+        SendAssistantMessageResponse.parse({
+          reply: buildFallbackReply(message, true),
+          demoMode: true,
+        }),
+      );
       return;
     }
 
@@ -87,19 +122,25 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
     const reply = payload.choices?.[0]?.message?.content?.trim();
 
     if (!reply) {
-      req.log.error("OpenAI returned an empty assistant response");
-      res
-        .status(502)
-        .json({ error: "Jarvis returned an empty response. Please try again." });
+      req.log.warn("OpenAI returned an empty response; returning Jarvis fallback");
+      res.json(
+        SendAssistantMessageResponse.parse({
+          reply: buildFallbackReply(message, true),
+          demoMode: true,
+        }),
+      );
       return;
     }
 
     res.json(SendAssistantMessageResponse.parse({ reply, demoMode: false }));
   } catch (error) {
-    req.log.error({ err: error }, "OpenAI assistant request threw an error");
-    res
-      .status(502)
-      .json({ error: "Jarvis is temporarily unavailable. Please try again." });
+    req.log.warn({ err: error }, "OpenAI request failed; returning Jarvis fallback");
+    res.json(
+      SendAssistantMessageResponse.parse({
+        reply: buildFallbackReply(message, true),
+        demoMode: true,
+      }),
+    );
   }
 });
 
