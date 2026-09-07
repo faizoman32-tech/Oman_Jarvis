@@ -21,6 +21,8 @@ const DEMO_REPLY_EN =
 const DEMO_REPLY_ML =
   "ഡെമോ മോഡ് സജീവമാണ്, ഫൈസ്. ടൈപ്പിംഗ് സെന്റർ ജോലികൾ, ഫോമുകൾ, വിവർത്തനം, കസ്റ്റമർ മെസേജുകൾ, ബിസിനസ് ടാസ്കുകൾ എന്നിവയിൽ ഞാൻ സഹായിക്കാൻ തയ്യാറാണ്. ലൈവ് Jarvis ഉത്തരങ്ങൾക്കായി DeepSeek API key ചേർക്കുക.";
 
+const DEEPSEEK_REQUEST_TIMEOUT_MS = 15_000;
+
 function isMalayalam(text: string): boolean {
   return /[\u0D00-\u0D7F]/.test(text);
 }
@@ -77,67 +79,81 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
   ];
 
   try {
-    const response = await fetch("https://api.deepseek.com/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: "deepseek-chat",
-        messages,
-        temperature: 0.7,
-        max_tokens: 700,
-      }),
-    });
+    const controller = new AbortController();
+    const timeout = setTimeout(
+      () => controller.abort(),
+      DEEPSEEK_REQUEST_TIMEOUT_MS,
+    );
 
-    if (!response.ok) {
-      const rawError = await response.text();
-      let errorDetails: { type?: string; code?: string } = {};
-      try {
-        const parsedError = JSON.parse(rawError) as {
-          error?: { type?: string; code?: string };
-        };
-        errorDetails = {
-          type: parsedError.error?.type,
-          code: parsedError.error?.code,
-        };
-      } catch {
-        // Keep upstream error bodies out of logs and out of the client response.
+    try {
+      const response = await fetch(
+        "https://api.deepseek.com/chat/completions",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model: "deepseek-chat",
+            messages,
+            temperature: 0.7,
+            max_tokens: 700,
+          }),
+          signal: controller.signal,
+        },
+      );
+
+      if (!response.ok) {
+        const rawError = await response.text();
+        let errorDetails: { type?: string; code?: string } = {};
+        try {
+          const parsedError = JSON.parse(rawError) as {
+            error?: { type?: string; code?: string };
+          };
+          errorDetails = {
+            type: parsedError.error?.type,
+            code: parsedError.error?.code,
+          };
+        } catch {
+          // Keep upstream error bodies out of logs and out of the client response.
+        }
+
+        req.log.warn(
+          { status: response.status, ...errorDetails },
+          "DeepSeek unavailable; returning Jarvis fallback",
+        );
+        res.json(
+          SendAssistantMessageResponse.parse({
+            reply: buildFallbackReply(message, true),
+            demoMode: true,
+          }),
+        );
+        return;
       }
 
-      req.log.warn(
-        { status: response.status, ...errorDetails },
-        "DeepSeek unavailable; returning Jarvis fallback",
-      );
-      res.json(
-        SendAssistantMessageResponse.parse({
-          reply: buildFallbackReply(message, true),
-          demoMode: true,
-        }),
-      );
-      return;
+      const payload = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string | null } }>;
+      };
+      const reply = payload.choices?.[0]?.message?.content?.trim();
+
+      if (!reply) {
+        req.log.warn(
+          "DeepSeek returned an empty response; returning Jarvis fallback",
+        );
+        res.json(
+          SendAssistantMessageResponse.parse({
+            reply: buildFallbackReply(message, true),
+            demoMode: true,
+          }),
+        );
+        return;
+      }
+
+      res.json(SendAssistantMessageResponse.parse({ reply, demoMode: false }));
+    } finally {
+      clearTimeout(timeout);
     }
-
-    const payload = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string | null } }>;
-    };
-    const reply = payload.choices?.[0]?.message?.content?.trim();
-
-    if (!reply) {
-      req.log.warn(
-        "DeepSeek returned an empty response; returning Jarvis fallback",
-      );
-      res.json(
-        SendAssistantMessageResponse.parse({
-          reply: buildFallbackReply(message, true),
-          demoMode: true,
-        }),
-      );
-      return;
-    }
-
-    res.json(SendAssistantMessageResponse.parse({ reply, demoMode: false }));
   } catch {
     req.log.warn("DeepSeek request failed; returning Jarvis fallback");
     res.json(

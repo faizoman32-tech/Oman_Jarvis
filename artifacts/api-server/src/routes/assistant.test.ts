@@ -159,6 +159,40 @@ describe("POST /api/assistant/chat", () => {
     assert(!logOutput.includes(API_KEY));
   });
 
+  it("aborts a stalled DeepSeek request and returns the normal fallback", async () => {
+    process.env.DEEPSEEK_API_KEY = API_KEY;
+    const originalSetTimeout = globalThis.setTimeout;
+    let requestSignal: AbortSignal | undefined;
+
+    globalThis.setTimeout = ((callback: () => void) =>
+      originalSetTimeout(callback, 0)) as typeof setTimeout;
+    globalThis.fetch = async (_input, init) => {
+      requestSignal = init?.signal ?? undefined;
+      await new Promise<void>((resolve) => {
+        requestSignal?.addEventListener("abort", () => resolve(), {
+          once: true,
+        });
+      });
+      throw new DOMException("The operation was aborted.", "AbortError");
+    };
+
+    try {
+      const { response, body } = await requestChat(
+        "Help me make a checklist",
+      );
+
+      assert.equal(response.status, 200);
+      assert.equal(body.demoMode, true);
+      assert.match(body.reply, /ready to help/i);
+      assert(requestSignal);
+      assert.equal(requestSignal.aborted, true);
+      assert(!JSON.stringify(body).includes(API_KEY));
+      assert(!logOutput.includes(API_KEY));
+    } finally {
+      globalThis.setTimeout = originalSetTimeout;
+    }
+  });
+
   it("returns a fallback when DeepSeek responds without usable content", async () => {
     process.env.DEEPSEEK_API_KEY = API_KEY;
     globalThis.fetch = async () =>
