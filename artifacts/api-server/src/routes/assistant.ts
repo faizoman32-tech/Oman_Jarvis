@@ -16,10 +16,10 @@ const SYSTEM_PROMPT = [
 ].join(" ");
 
 const DEMO_REPLY_EN =
-  "Demo mode is active, Faiz. I’m ready to help with typing centre work, forms, translations, customer messages, and practical business tasks. Add an OpenAI API key to unlock live Jarvis answers.";
+  "Demo mode is active, Faiz. I’m ready to help with typing centre work, forms, translations, customer messages, and practical business tasks. Add a DeepSeek API key to unlock live Jarvis answers.";
 
 const DEMO_REPLY_ML =
-  "ഡെമോ മോഡ് സജീവമാണ്, ഫൈസ്. ടൈപ്പിംഗ് സെന്റർ ജോലികൾ, ഫോമുകൾ, വിവർത്തനം, കസ്റ്റമർ മെസേജുകൾ, ബിസിനസ് ടാസ്കുകൾ എന്നിവയിൽ ഞാൻ സഹായിക്കാൻ തയ്യാറാണ്. ലൈവ് Jarvis ഉത്തരങ്ങൾക്കായി OpenAI API key ചേർക്കുക.";
+  "ഡെമോ മോഡ് സജീവമാണ്, ഫൈസ്. ടൈപ്പിംഗ് സെന്റർ ജോലികൾ, ഫോമുകൾ, വിവർത്തനം, കസ്റ്റമർ മെസേജുകൾ, ബിസിനസ് ടാസ്കുകൾ എന്നിവയിൽ ഞാൻ സഹായിക്കാൻ തയ്യാറാണ്. ലൈവ് Jarvis ഉത്തരങ്ങൾക്കായി DeepSeek API key ചേർക്കുക.";
 
 function isMalayalam(text: string): boolean {
   return /[\u0D00-\u0D7F]/.test(text);
@@ -52,7 +52,7 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
   }
 
   const { message, history = [] } = parsed.data;
-  const apiKey = process.env.OPENAI_API_KEY;
+  const apiKey = process.env.DEEPSEEK_API_KEY;
 
   if (!apiKey) {
     res.json(
@@ -64,7 +64,7 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
     return;
   }
 
-  const openAiMessages = [
+  const messages = [
     { role: "system" as const, content: SYSTEM_PROMPT },
     ...history.map((item) => ({
       role: item.role,
@@ -74,15 +74,15 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
   ];
 
   try {
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    const response = await fetch("https://api.deepseek.com/chat/completions", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: "gpt-4o-mini",
-        messages: openAiMessages,
+        model: "deepseek-chat",
+        messages,
         temperature: 0.7,
         max_tokens: 700,
       }),
@@ -105,7 +105,7 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
 
       req.log.warn(
         { status: response.status, ...errorDetails },
-        "OpenAI unavailable; returning Jarvis fallback",
+        "DeepSeek unavailable; returning Jarvis fallback",
       );
       res.json(
         SendAssistantMessageResponse.parse({
@@ -122,7 +122,7 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
     const reply = payload.choices?.[0]?.message?.content?.trim();
 
     if (!reply) {
-      req.log.warn("OpenAI returned an empty response; returning Jarvis fallback");
+      req.log.warn("DeepSeek returned an empty response; returning Jarvis fallback");
       res.json(
         SendAssistantMessageResponse.parse({
           reply: buildFallbackReply(message, true),
@@ -134,7 +134,10 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
 
     res.json(SendAssistantMessageResponse.parse({ reply, demoMode: false }));
   } catch (error) {
-    req.log.warn({ err: error }, "OpenAI request failed; returning Jarvis fallback");
+    req.log.warn(
+      { error: error instanceof Error ? error.message : "unknown error" },
+      "DeepSeek request failed; returning Jarvis fallback",
+    );
     res.json(
       SendAssistantMessageResponse.parse({
         reply: buildFallbackReply(message, true),

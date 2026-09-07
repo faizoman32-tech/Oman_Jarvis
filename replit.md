@@ -10,7 +10,7 @@ Jarvis is Faiz's mobile-first personal assistant for bilingual chat, browser voi
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
 - `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `OPENAI_API_KEY` — server-side OpenAI key; when absent, chat returns a friendly demo-mode response
+- Required env: `DEEPSEEK_API_KEY` — server-side DeepSeek key; when absent, chat returns a friendly demo-mode response
 
 ## Stack
 
@@ -25,12 +25,12 @@ Jarvis is Faiz's mobile-first personal assistant for bilingual chat, browser voi
 
 - `artifacts/jarvis-assistant/src/App.tsx` — responsive chat shell, browser speech recognition, and speech synthesis
 - `artifacts/jarvis-assistant/src/index.css` — Jarvis visual system and responsive styling
-- `artifacts/api-server/src/routes/assistant.ts` — server-only OpenAI chat proxy and demo fallback
+- `artifacts/api-server/src/routes/assistant.ts` — server-only DeepSeek chat proxy and demo fallback
 - `lib/api-spec/openapi.yaml` — source of truth for the assistant chat contract
 
 ## Architecture decisions
 
-- The browser never receives `OPENAI_API_KEY`; all model calls go through the shared API server.
+- The browser never receives `DEEPSEEK_API_KEY`; all model calls go through the shared API server.
 - The assistant sends recent conversation history with each request, keeping Version 1 stateless and simple.
 - Voice input/output use browser-native APIs so the first version needs no audio storage or third-party voice service.
 - Missing keys return a friendly demo response instead of making the main experience unusable.
@@ -48,7 +48,7 @@ Jarvis is Faiz's mobile-first personal assistant for bilingual chat, browser voi
 
 ## Gotchas
 
-- Live OpenAI responses depend on the configured key having available quota; HTTP 429 is surfaced as a retryable live-service error.
+- Live DeepSeek responses depend on the configured key having available quota; upstream failures return a friendly Jarvis fallback instead of breaking chat.
 - SpeechRecognition support varies by browser; the composer remains available everywhere.
 
 ## Pointers
