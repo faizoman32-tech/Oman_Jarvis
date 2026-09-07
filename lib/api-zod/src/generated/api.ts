@@ -38,8 +38,7 @@ export const SendAssistantMessageBody = zod.object({
 })
 
 export const SendAssistantMessageResponse = zod.object({
-  "reply": zod.string(),
-  "demoMode": zod.boolean()
+  "reply": zod.string()
 })
 
 

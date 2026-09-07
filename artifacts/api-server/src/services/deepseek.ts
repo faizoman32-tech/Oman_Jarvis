@@ -1,0 +1,191 @@
+export type AssistantProviderMessage = {
+  role: "system" | "user" | "assistant";
+  content: string;
+};
+
+type DeepSeekFailureKind =
+  | "missing_key"
+  | "timeout"
+  | "upstream"
+  | "empty_response"
+  | "network";
+
+export class DeepSeekError extends Error {
+  readonly kind: DeepSeekFailureKind;
+  readonly status: number;
+  readonly retryable: boolean;
+
+  constructor(
+    kind: DeepSeekFailureKind,
+    status: number,
+    message: string,
+    retryable = false,
+  ) {
+    super(message);
+    this.name = "DeepSeekError";
+    this.kind = kind;
+    this.status = status;
+    this.retryable = retryable;
+  }
+}
+
+const DEEPSEEK_URL = "https://api.deepseek.com/chat/completions";
+const DEEPSEEK_TIMEOUT_MS = 12_000;
+const MAX_ATTEMPTS = 3;
+
+function isRetryableStatus(status: number): boolean {
+  return status === 408 || status === 425 || status === 429 || status >= 500;
+}
+
+function wait(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+function getUpstreamError(status: number): DeepSeekError {
+  if (status === 401 || status === 403) {
+    return new DeepSeekError(
+      "upstream",
+      502,
+      "DeepSeek rejected the server request. Please check the configured API key.",
+    );
+  }
+
+  if (status === 402) {
+    return new DeepSeekError(
+      "upstream",
+      503,
+      "DeepSeek is currently unavailable for this account.",
+    );
+  }
+
+  if (status === 429) {
+    return new DeepSeekError(
+      "upstream",
+      429,
+      "DeepSeek is busy right now. Please try again shortly.",
+      true,
+    );
+  }
+
+  return new DeepSeekError(
+    "upstream",
+    502,
+    "DeepSeek is unavailable right now. Please try again.",
+    isRetryableStatus(status),
+  );
+}
+
+async function requestOnce(
+  messages: AssistantProviderMessage[],
+  apiKey: string,
+): Promise<string> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), DEEPSEEK_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(DEEPSEEK_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: "deepseek-chat",
+        messages,
+        temperature: 0.7,
+        max_tokens: 700,
+      }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      await response.text();
+      throw getUpstreamError(response.status);
+    }
+
+    const payload = (await response.json()) as {
+      choices?: Array<{ message?: { content?: string | null } }>;
+    };
+    const reply = payload.choices?.[0]?.message?.content?.trim();
+
+    if (!reply) {
+      throw new DeepSeekError(
+        "empty_response",
+        502,
+        "DeepSeek returned no usable response.",
+      );
+    }
+
+    return reply;
+  } catch (error) {
+    if (error instanceof DeepSeekError) {
+      throw error;
+    }
+
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new DeepSeekError(
+        "timeout",
+        504,
+        "DeepSeek took too long to respond. Please try again.",
+        true,
+      );
+    }
+
+    throw new DeepSeekError(
+      "network",
+      502,
+      "Jarvis could not reach DeepSeek. Please try again.",
+      true,
+    );
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function requestDeepSeekReply(
+  messages: AssistantProviderMessage[],
+  apiKey: string | undefined,
+): Promise<string> {
+  const normalizedApiKey = apiKey?.trim();
+  if (!normalizedApiKey) {
+    throw new DeepSeekError(
+      "missing_key",
+      503,
+      "Jarvis is not configured yet. Please add the DeepSeek API key.",
+    );
+  }
+
+  let lastError: DeepSeekError | undefined;
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    try {
+      return await requestOnce(messages, normalizedApiKey);
+    } catch (error) {
+      const failure =
+        error instanceof DeepSeekError
+          ? error
+          : new DeepSeekError(
+              "network",
+              502,
+              "Jarvis could not reach DeepSeek. Please try again.",
+              true,
+            );
+      lastError = failure;
+
+      if (!failure.retryable || attempt === MAX_ATTEMPTS) {
+        throw failure;
+      }
+
+      await wait(250 * attempt);
+    }
+  }
+
+  throw (
+    lastError ??
+    new DeepSeekError(
+      "network",
+      502,
+      "Jarvis could not reach DeepSeek. Please try again.",
+    )
+  );
+}

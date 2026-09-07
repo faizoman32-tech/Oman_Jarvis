@@ -5,7 +5,6 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
-  Circle,
   Copy,
   Headphones,
   Keyboard,
@@ -41,9 +40,12 @@ type ChatMessage = {
   timestamp: string;
 };
 
+type AssistantStatus = 'online' | 'thinking' | 'speaking' | 'error';
+
 type RecognitionResult = {
   [index: number]: {
     [index: number]: { transcript: string };
+    isFinal?: boolean;
   };
   length: number;
 };
@@ -56,6 +58,7 @@ type RecognitionInstance = {
   interimResults: boolean;
   start: () => void;
   stop: () => void;
+  abort?: () => void;
   onresult: ((event: RecognitionEvent) => void) | null;
   onend: (() => void) | null;
   onerror: ((event: RecognitionErrorEvent) => void) | null;
@@ -79,6 +82,53 @@ const welcomeMessage: ChatMessage = {
     'Good morning, Faiz. I’m online and ready to keep the typing centre moving. Tell me what needs attention — a document, a customer message, a follow-up, or a quick decision.',
   timestamp: now(),
 };
+
+const CONVERSATION_STORAGE_KEY = 'jarvis-assistant-conversation-v1';
+const MAX_STORED_MESSAGES = 100;
+
+function loadPersistedMessages(): ChatMessage[] {
+  if (typeof window === 'undefined') return [welcomeMessage];
+
+  try {
+    const raw = window.localStorage.getItem(CONVERSATION_STORAGE_KEY);
+    if (!raw) return [welcomeMessage];
+
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [welcomeMessage];
+
+    const messages = parsed
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item, index): ChatMessage | null => {
+        const role = item.role === 'user' || item.role === 'assistant' ? item.role : null;
+        const content = typeof item.content === 'string' ? item.content.trim().slice(0, 4000) : '';
+        if (!role || !content) return null;
+
+        return {
+          id: typeof item.id === 'string' && item.id ? item.id : `stored-${index}`,
+          role,
+          content,
+          timestamp: typeof item.timestamp === 'string' && item.timestamp ? item.timestamp : now(),
+        };
+      })
+      .filter((item): item is ChatMessage => item !== null)
+      .slice(-MAX_STORED_MESSAGES);
+
+    return messages.length > 0 ? messages : [welcomeMessage];
+  } catch {
+    return [welcomeMessage];
+  }
+}
+
+function getAssistantErrorMessage(error: unknown): string {
+  if (error && typeof error === 'object') {
+    const data = (error as { data?: unknown }).data;
+    if (data && typeof data === 'object' && typeof (data as { error?: unknown }).error === 'string') {
+      return (data as { error: string }).error;
+    }
+  }
+
+  return 'Jarvis could not reach DeepSeek. Please try again.';
+}
 
 const languages: Record<
   Language,
@@ -230,16 +280,19 @@ function ListeningOrb({ onStop }: { onStop: () => void }) {
 }
 
 function Home() {
-  const [messages, setMessages] = useState<ChatMessage[]>([welcomeMessage]);
+  const [messages, setMessages] = useState<ChatMessage[]>(loadPersistedMessages);
   const [draft, setDraft] = useState('');
   const [language, setLanguage] = useState<Language>('en');
   const [voiceOutput, setVoiceOutput] = useState(true);
   const [listening, setListening] = useState(false);
-  const [demoMode, setDemoMode] = useState(false);
   const [notice, setNotice] = useState('');
+  const [assistantStatus, setAssistantStatus] = useState<AssistantStatus>('online');
   const lastMessageRef = useRef('');
+  const sendingRef = useRef(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const recognitionRef = useRef<RecognitionInstance | null>(null);
+  const voiceBaseDraftRef = useRef('');
+  const speechRunRef = useRef(0);
   const sendAssistantMessage = useSendAssistantMessage();
 
   const speechWindow =
@@ -252,18 +305,41 @@ function Home() {
 
   const speak = (content: string) => {
     if (!speechAvailable) {
+      setAssistantStatus('error');
       setNotice('Speech output is not available in this browser.');
       return;
     }
+
+    const speechRun = speechRunRef.current + 1;
+    speechRunRef.current = speechRun;
+    setAssistantStatus('speaking');
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(content);
     utterance.lang = languages[language].speech;
     utterance.rate = language === 'ml' ? 0.92 : 0.97;
+    utterance.onstart = () => {
+      if (speechRun === speechRunRef.current) setAssistantStatus('speaking');
+    };
+    utterance.onend = () => {
+      if (speechRun === speechRunRef.current) setAssistantStatus('online');
+    };
+    utterance.onerror = () => {
+      if (speechRun === speechRunRef.current) {
+        setAssistantStatus('error');
+        setNotice('Voice output was interrupted. Tap the speaker button to try again.');
+      }
+    };
+    window.speechSynthesis.resume();
     window.speechSynthesis.speak(utterance);
   };
 
   const stopListening = () => {
-    recognitionRef.current?.stop();
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      recognitionRef.current?.abort?.();
+    }
+    recognitionRef.current = null;
     setListening(false);
   };
 
@@ -281,30 +357,62 @@ function Home() {
     recognition.lang = languages[language].speech;
     recognition.continuous = false;
     recognition.interimResults = true;
+    voiceBaseDraftRef.current = draft.trim();
     recognition.onresult = (event) => {
-      const result = event.results[event.results.length - 1];
-      if (result?.[0]?.transcript) {
-        setDraft(result[0].transcript);
+      let finalTranscript = '';
+      let interimTranscript = '';
+
+      for (let index = 0; index < event.results.length; index += 1) {
+        const result = event.results[index];
+        const transcript = result?.[0]?.transcript?.trim();
+        if (!transcript) continue;
+        if (result.isFinal) {
+          finalTranscript += `${transcript} `;
+        } else {
+          interimTranscript += `${transcript} `;
+        }
       }
+
+      setDraft(
+        [voiceBaseDraftRef.current, finalTranscript.trim(), interimTranscript.trim()]
+          .filter(Boolean)
+          .join(' ')
+          .trim(),
+      );
     };
     recognition.onerror = (event) => {
       setListening(false);
+      recognitionRef.current = null;
       if (event.error !== 'aborted' && event.error !== 'no-speech') {
+        setAssistantStatus('error');
         setNotice('I couldn’t catch that. Try again, or type your request.');
       }
     };
-    recognition.onend = () => setListening(false);
+    recognition.onend = () => {
+      recognitionRef.current = null;
+      setListening(false);
+    };
     recognitionRef.current = recognition;
     setNotice('');
+    setAssistantStatus('online');
     setListening(true);
-    recognition.start();
+    try {
+      recognition.start();
+    } catch {
+      recognitionRef.current = null;
+      setListening(false);
+      setAssistantStatus('error');
+      setNotice('Voice input could not start. Check microphone permission and try again.');
+    }
   };
 
   const handleSend = (rawMessage: string, appendUser = true) => {
     const message = rawMessage.trim();
-    if (!message || sendAssistantMessage.isPending) return;
+    if (!message || sendAssistantMessage.isPending || sendingRef.current) return;
 
+    sendingRef.current = true;
     setNotice('');
+    setAssistantStatus('thinking');
     lastMessageRef.current = message;
     const history = messages.slice(-20).map(({ role, content }) => ({ role, content }));
     if (appendUser) {
@@ -318,7 +426,7 @@ function Home() {
       { data: { message, history } },
       {
         onSuccess: (response) => {
-          setDemoMode(response.demoMode);
+          sendingRef.current = false;
           const assistantMessage: ChatMessage = {
             id: `assistant-${Date.now()}`,
             role: 'assistant',
@@ -327,17 +435,32 @@ function Home() {
           };
           setMessages((current) => [...current, assistantMessage]);
           if (voiceOutput) speak(response.reply);
+          else setAssistantStatus('online');
         },
-        onError: () => {
-          setNotice('The connection dropped before Jarvis could reply.');
+        onError: (error) => {
+          sendingRef.current = false;
+          setAssistantStatus('error');
+          setNotice(getAssistantErrorMessage(error));
         },
       },
     );
   };
 
   useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        CONVERSATION_STORAGE_KEY,
+        JSON.stringify(messages.slice(-MAX_STORED_MESSAGES)),
+      );
+    } catch {
+      setNotice('Conversation could not be saved on this device.');
+    }
+  }, [messages]);
+
+  useEffect(() => {
     return () => {
       recognitionRef.current?.stop();
+      speechRunRef.current += 1;
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
@@ -350,10 +473,13 @@ function Home() {
 
   const startNewConversation = () => {
     sendAssistantMessage.reset();
+    sendingRef.current = false;
+    window.localStorage.removeItem(CONVERSATION_STORAGE_KEY);
     setMessages([{ ...welcomeMessage, id: `welcome-${Date.now()}`, timestamp: now() }]);
     setDraft('');
-    setDemoMode(false);
     setNotice('');
+    setAssistantStatus('online');
+    speechRunRef.current += 1;
     window.speechSynthesis?.cancel();
     composerRef.current?.focus();
   };
@@ -410,12 +536,6 @@ function Home() {
               <span className="text-[12px] font-semibold">Faiz’s workspace</span>
             </div>
             <div className="flex items-center gap-2.5">
-              {demoMode && (
-                <div className="hidden items-center gap-1.5 rounded-full border border-[hsl(var(--accent)/0.33)] bg-[hsl(var(--accent)/0.10)] px-2.5 py-1.5 text-[10px] font-semibold text-[hsl(var(--accent-foreground))] sm:flex">
-                  <Circle size={7} fill="currentColor" />
-                  demo mode
-                </div>
-              )}
               <div className="flex items-center rounded-full border border-[hsl(var(--border))] bg-[hsl(var(--card)/0.68)] p-1">
                 {(Object.keys(languages) as Language[]).map((key) => (
                   <button
@@ -450,8 +570,16 @@ function Home() {
             <section className="flex items-end justify-between gap-5 pb-6 pt-8 sm:pb-8 sm:pt-12">
               <div>
                 <div className="mb-3 flex items-center gap-2 font-mono text-[9px] uppercase tracking-[0.18em] text-[hsl(var(--muted-foreground))]">
-                  <StatusDot />
-                  <span data-testid="status-assistant">system ready</span>
+                  <StatusDot online={assistantStatus !== 'error'} />
+                  <span data-testid="status-assistant">
+                    {assistantStatus === 'thinking'
+                      ? 'thinking'
+                      : assistantStatus === 'speaking'
+                        ? 'speaking'
+                        : assistantStatus === 'error'
+                          ? 'error'
+                          : 'online'}
+                  </span>
                 </div>
                 <h1 className="font-serif text-[clamp(2rem,7vw,3.5rem)] font-bold leading-[0.98] tracking-[-0.06em]">
                   What’s on
@@ -471,26 +599,6 @@ function Home() {
                 </span>
               </div>
             </section>
-
-            {demoMode && (
-              <div className="mb-6 flex items-start gap-3 rounded-[15px] border border-[hsl(var(--accent)/0.3)] bg-[hsl(var(--accent)/0.09)] px-3.5 py-3 text-[11px] leading-relaxed text-[hsl(var(--foreground))]">
-                <div className="mt-0.5 rounded-full bg-[hsl(var(--accent))] p-1 text-[hsl(var(--accent-foreground))]">
-                  <Sparkles size={11} />
-                </div>
-                <p>
-                  <span className="font-bold">Demo mode is active.</span> I’m still useful for drafting and planning while the live service is warming up.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setDemoMode(false)}
-                  className="ml-auto rounded-md p-1 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent)/0.14)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
-                  aria-label="Dismiss demo mode notice"
-                  data-testid="button-dismiss-demo"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-            )}
 
             <section className="flex-1 space-y-6 pb-36" aria-label="Assistant conversation">
               {messages.map((message) => (

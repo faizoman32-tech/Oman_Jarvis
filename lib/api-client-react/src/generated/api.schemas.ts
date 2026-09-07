@@ -38,7 +38,6 @@ export interface AssistantChatInput {
 
 export interface AssistantChatResponse {
   reply: string;
-  demoMode: boolean;
 }
 
 export interface ErrorResponse {

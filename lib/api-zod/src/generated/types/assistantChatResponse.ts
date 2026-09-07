@@ -8,5 +8,4 @@
 
 export interface AssistantChatResponse {
   reply: string;
-  demoMode: boolean;
 }

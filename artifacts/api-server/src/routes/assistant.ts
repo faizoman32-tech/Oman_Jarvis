@@ -3,8 +3,14 @@ import {
   SendAssistantMessageBody,
   SendAssistantMessageResponse,
 } from "@workspace/api-zod";
+import {
+  DeepSeekError,
+  requestDeepSeekReply,
+  type AssistantProviderMessage,
+} from "../services/deepseek";
 
 const router: IRouter = Router();
+const MAX_MESSAGE_LENGTH = 4000;
 
 const SYSTEM_PROMPT = [
   "You are Jarvis, Faiz's personal assistant.",
@@ -15,34 +21,12 @@ const SYSTEM_PROMPT = [
   "When a request is unclear, ask one focused follow-up question.",
 ].join(" ");
 
-const DEMO_REPLY_EN =
-  "Demo mode is active, Faiz. I’m ready to help with typing centre work, forms, translations, customer messages, and practical business tasks. Add a DeepSeek API key to unlock live Jarvis answers.";
-
-const DEMO_REPLY_ML =
-  "ഡെമോ മോഡ് സജീവമാണ്, ഫൈസ്. ടൈപ്പിംഗ് സെന്റർ ജോലികൾ, ഫോമുകൾ, വിവർത്തനം, കസ്റ്റമർ മെസേജുകൾ, ബിസിനസ് ടാസ്കുകൾ എന്നിവയിൽ ഞാൻ സഹായിക്കാൻ തയ്യാറാണ്. ലൈവ് Jarvis ഉത്തരങ്ങൾക്കായി DeepSeek API key ചേർക്കുക.";
-
-const DEEPSEEK_REQUEST_TIMEOUT_MS = 15_000;
-
-function isMalayalam(text: string): boolean {
-  return /[\u0D00-\u0D7F]/.test(text);
-}
-
-function buildFallbackReply(message: string, hasApiKey: boolean): string {
-  if (isMalayalam(message)) {
-    return hasApiKey
-      ? "ഹലോ ഫൈസ്. Jarvis ഇപ്പോൾ ഡെമോ മോഡിൽ പ്രവർത്തിക്കുന്നു, പക്ഷേ ഞാൻ തയ്യാറാണ്. ടൈപ്പിംഗ് സെന്റർ ജോലികൾ, ഫോമുകൾ, വിവർത്തനം, കസ്റ്റമർ മെസേജുകൾ, ബിസിനസ് പ്ലാനുകൾ എന്നിവയിൽ സഹായിക്കാം. എന്താണ് ചെയ്യേണ്ടത്?"
-      : DEMO_REPLY_ML;
-  }
-
-  if (/^\s*(hello|hi|hey)\b/i.test(message)) {
-    return hasApiKey
-      ? "Hello Faiz. Jarvis is online and ready. I can help with typing centre work, forms, translations, customer messages, and practical business decisions. What should we work on?"
-      : DEMO_REPLY_EN;
-  }
-
-  return hasApiKey
-    ? "I’m ready to help, Faiz. I can turn that into a clear next step, draft the message or document, translate it, or make a practical checklist. Tell me the outcome you want."
-    : DEMO_REPLY_EN;
+function sanitizeText(value: string): string {
+  return value
+    .normalize("NFKC")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+    .replace(/\r\n?/g, "\n")
+    .trim();
 }
 
 router.post("/assistant/chat", async (req, res): Promise<void> => {
@@ -56,20 +40,24 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
     return;
   }
 
-  const { message, history = [] } = parsed.data;
-  const apiKey = process.env.DEEPSEEK_API_KEY;
+  const message = sanitizeText(parsed.data.message);
+  const history = (parsed.data.history ?? [])
+    .map((item) => ({
+      role: item.role,
+      content: sanitizeText(item.content),
+    }))
+    .filter((item) => item.content.length > 0);
 
-  if (!apiKey) {
-    res.json(
-      SendAssistantMessageResponse.parse({
-        reply: buildFallbackReply(message, false),
-        demoMode: true,
-      }),
-    );
+  if (
+    !message ||
+    message.length > MAX_MESSAGE_LENGTH ||
+    history.some((item) => item.content.length > MAX_MESSAGE_LENGTH)
+  ) {
+    res.status(400).json({ error: "Please send a non-empty message under 4000 characters." });
     return;
   }
 
-  const messages = [
+  const messages: AssistantProviderMessage[] = [
     { role: "system" as const, content: SYSTEM_PROMPT },
     ...history.map((item) => ({
       role: item.role,
@@ -79,89 +67,26 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
   ];
 
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(
-      () => controller.abort(),
-      DEEPSEEK_REQUEST_TIMEOUT_MS,
+    const reply = await requestDeepSeekReply(
+      messages,
+      process.env.DEEPSEEK_API_KEY,
     );
+    res.json(SendAssistantMessageResponse.parse({ reply }));
+  } catch (error) {
+    const failure =
+      error instanceof DeepSeekError
+        ? error
+        : new DeepSeekError(
+            "network",
+            502,
+            "Jarvis could not reach DeepSeek. Please try again.",
+          );
 
-    try {
-      const response = await fetch(
-        "https://api.deepseek.com/chat/completions",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: JSON.stringify({
-            model: "deepseek-chat",
-            messages,
-            temperature: 0.7,
-            max_tokens: 700,
-          }),
-          signal: controller.signal,
-        },
-      );
-
-      if (!response.ok) {
-        const rawError = await response.text();
-        let errorDetails: { type?: string; code?: string } = {};
-        try {
-          const parsedError = JSON.parse(rawError) as {
-            error?: { type?: string; code?: string };
-          };
-          errorDetails = {
-            type: parsedError.error?.type,
-            code: parsedError.error?.code,
-          };
-        } catch {
-          // Keep upstream error bodies out of logs and out of the client response.
-        }
-
-        req.log.warn(
-          { status: response.status, ...errorDetails },
-          "DeepSeek unavailable; returning Jarvis fallback",
-        );
-        res.json(
-          SendAssistantMessageResponse.parse({
-            reply: buildFallbackReply(message, true),
-            demoMode: true,
-          }),
-        );
-        return;
-      }
-
-      const payload = (await response.json()) as {
-        choices?: Array<{ message?: { content?: string | null } }>;
-      };
-      const reply = payload.choices?.[0]?.message?.content?.trim();
-
-      if (!reply) {
-        req.log.warn(
-          "DeepSeek returned an empty response; returning Jarvis fallback",
-        );
-        res.json(
-          SendAssistantMessageResponse.parse({
-            reply: buildFallbackReply(message, true),
-            demoMode: true,
-          }),
-        );
-        return;
-      }
-
-      res.json(SendAssistantMessageResponse.parse({ reply, demoMode: false }));
-    } finally {
-      clearTimeout(timeout);
-    }
-  } catch {
-    req.log.warn("DeepSeek request failed; returning Jarvis fallback");
-    res.json(
-      SendAssistantMessageResponse.parse({
-        reply: buildFallbackReply(message, true),
-        demoMode: true,
-      }),
+    req.log.warn(
+      { status: failure.status, kind: failure.kind },
+      "DeepSeek request failed",
     );
+    res.status(failure.status).json({ error: failure.message });
   }
 });
 

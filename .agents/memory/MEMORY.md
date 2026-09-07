@@ -1,1 +1,2 @@
 - [Provider secret logging](provider-secret-logging.md) — never log raw provider exception messages from credentialed API calls.
+- [Assistant provider failures](assistant-provider-failures.md) — surface DeepSeek outages as explicit errors, never synthetic assistant replies.

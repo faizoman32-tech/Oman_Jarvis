@@ -51,8 +51,26 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        "500":
-          description: Assistant unavailable
+        "429":
+          description: DeepSeek is temporarily busy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: DeepSeek unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Assistant is not configured or the DeepSeek account is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: DeepSeek timed out
           content:
             application/json:
               schema:
@@ -95,9 +113,7 @@ components:
       properties:
         reply:
           type: string
-        demoMode:
-          type: boolean
-      required: [reply, demoMode]
+      required: [reply]
     ErrorResponse:
       type: object
       properties:
