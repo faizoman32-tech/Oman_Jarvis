@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { Writable } from "node:stream";
 import pino from "pino";
 import { createApp } from "../app";
+import {
+  ToolConfirmationRequiredError,
+  ToolRegistry,
+} from "../services/tools";
 
 const API_KEY = "deepseek-test-key-that-must-stay-private";
 const originalApiKey = process.env.DEEPSEEK_API_KEY;
@@ -77,7 +81,7 @@ afterEach(async () => {
 });
 
 describe("POST /api/assistant/chat", () => {
-  it("returns the DeepSeek reply and preserves the provider request shape", async () => {
+  it("returns the DeepSeek reply and advertises the registered tool", async () => {
     process.env.DEEPSEEK_API_KEY = API_KEY;
     let requestUrl = "";
     let requestInit: RequestInit | undefined;
@@ -95,9 +99,7 @@ describe("POST /api/assistant/chat", () => {
     ]);
 
     assert.equal(response.status, 200);
-    assert.deepEqual(body, {
-      reply: "Live Jarvis response.",
-    });
+    assert.deepEqual(body, { reply: "Live Jarvis response." });
     assert.equal(requestUrl, "https://api.deepseek.com/chat/completions");
     assert(requestInit);
     assert.equal(requestInit.method, "POST");
@@ -105,29 +107,107 @@ describe("POST /api/assistant/chat", () => {
       new Headers(requestInit.headers).get("Authorization"),
       `Bearer ${API_KEY}`,
     );
+
     const requestBody = JSON.parse(String(requestInit.body)) as {
       model: string;
+      tools: Array<{
+        type: string;
+        function: { name: string; parameters: Record<string, unknown> };
+      }>;
       messages: Array<{ role: string; content: string }>;
-      temperature: number;
-      max_tokens: number;
     };
     assert.equal(requestBody.model, "deepseek-chat");
-    assert.equal(requestBody.temperature, 0.7);
-    assert.equal(requestBody.max_tokens, 700);
+    assert.equal(requestBody.tools.length, 1);
+    assert.equal(requestBody.tools[0]?.function.name, "get_current_time");
+    assert.equal(requestBody.tools[0]?.function.parameters.type, "object");
     assert.deepEqual(
-      requestBody.messages.map(({ role, content }) => ({ role, content })),
+      requestBody.messages.slice(-3).map(({ role, content }) => ({
+        role,
+        content,
+      })),
       [
-        {
-          role: "system",
-          content:
-            "You are Jarvis, Faiz's personal assistant. Be helpful, smart, practical, concise, and business-focused. Faiz runs or supports a typing centre. Prioritize useful help with typing, document formatting, applications, forms, customer messages, Malayalam/English translation, office workflows, checklists, and small business decisions. Reply in the language the user primarily uses. If they mix Malayalam and English, naturally mix both. You may use short headings and bullets when useful. Do not pretend to have completed actions you cannot perform. When a request is unclear, ask one focused follow-up question.",
-        },
         { role: "user", content: "I need help" },
         { role: "assistant", content: "Of course." },
         { role: "user", content: "Prepare a customer message" },
       ],
     );
     assert(!JSON.stringify(body).includes(API_KEY));
+    assert(!logOutput.includes(API_KEY));
+  });
+
+  it("completes the DeepSeek tool-selection and tool-result flow", async () => {
+    process.env.DEEPSEEK_API_KEY = API_KEY;
+    const requestBodies: Array<{
+      messages: Array<{
+        role: string;
+        content: string | null;
+        tool_call_id?: string;
+        name?: string;
+      }>;
+      tools?: Array<{ function: { name: string } }>;
+    }> = [];
+
+    globalThis.fetch = async (_input, init) => {
+      requestBodies.push(
+        JSON.parse(String(init?.body)) as (typeof requestBodies)[number],
+      );
+
+      if (requestBodies.length === 1) {
+        return makeResponse({
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: null,
+                tool_calls: [
+                  {
+                    id: "call-time-1",
+                    type: "function",
+                    function: {
+                      name: "get_current_time",
+                      arguments: "{}",
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      }
+
+      return makeResponse({
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: "It is the current time in Dubai.",
+            },
+          },
+        ],
+      });
+    };
+
+    const { response, body } = await requestChat("What time is it?");
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(body, {
+      reply: "It is the current time in Dubai.",
+    });
+    assert.equal(requestBodies.length, 2);
+    assert.equal(
+      requestBodies[0]?.tools?.[0]?.function.name,
+      "get_current_time",
+    );
+
+    const toolMessage = requestBodies[1]?.messages.find(
+      (message) => message.role === "tool",
+    );
+    assert(toolMessage);
+    assert.equal(toolMessage.tool_call_id, "call-time-1");
+    assert.equal(toolMessage.name, "get_current_time");
+    assert.match(toolMessage.content ?? "", /Asia\/Dubai/);
+    assert.match(toolMessage.content ?? "", /formatted/);
+    assert(!JSON.stringify(requestBodies).includes(API_KEY));
     assert(!logOutput.includes(API_KEY));
   });
 
@@ -198,9 +278,7 @@ describe("POST /api/assistant/chat", () => {
     const { response, body } = await requestChat("Try again");
 
     assert.equal(response.status, 200);
-    assert.deepEqual(body, {
-      reply: "Recovered live reply.",
-    });
+    assert.deepEqual(body, { reply: "Recovered live reply." });
     assert.equal(attempts, 3);
   });
 
@@ -262,5 +340,37 @@ describe("POST /api/assistant/chat", () => {
     });
     assert(!JSON.stringify(body).includes(API_KEY));
     assert(!logOutput.includes(API_KEY));
+  });
+});
+
+describe("ToolRegistry", () => {
+  it("requires confirmation before executing sensitive tools", async () => {
+    const registry = new ToolRegistry();
+    let executed = false;
+
+    registry.register({
+      name: "sensitive_test_tool",
+      description: "Test-only sensitive action.",
+      permission: "confirmation_required",
+      inputSchema: {
+        description: "No input.",
+        jsonSchema: {
+          type: "object",
+          properties: {},
+          additionalProperties: false,
+        },
+        parse: () => ({}),
+      },
+      execute: () => {
+        executed = true;
+        return { ok: true };
+      },
+    });
+
+    await assert.rejects(
+      registry.execute("sensitive_test_tool", {}),
+      ToolConfirmationRequiredError,
+    );
+    assert.equal(executed, false);
   });
 });

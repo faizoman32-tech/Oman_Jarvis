@@ -1,9 +1,11 @@
-export type AssistantProviderMessage = {
-  role: "system" | "user" | "assistant";
-  content: string;
-};
+import type {
+  AssistantProviderMessage,
+  DeepSeekCompletion,
+  ProviderToolDefinition,
+  ProviderToolCall,
+} from "./types";
 
-type DeepSeekFailureKind =
+export type DeepSeekFailureKind =
   | "missing_key"
   | "timeout"
   | "upstream"
@@ -78,7 +80,8 @@ function getUpstreamError(status: number): DeepSeekError {
 async function requestOnce(
   messages: AssistantProviderMessage[],
   apiKey: string,
-): Promise<string> {
+  tools: ProviderToolDefinition[],
+): Promise<DeepSeekCompletion> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), DEEPSEEK_TIMEOUT_MS);
 
@@ -92,6 +95,7 @@ async function requestOnce(
       body: JSON.stringify({
         model: "deepseek-chat",
         messages,
+        ...(tools.length > 0 ? { tools, tool_choice: "auto" } : {}),
         temperature: 0.7,
         max_tokens: 700,
       }),
@@ -104,11 +108,27 @@ async function requestOnce(
     }
 
     const payload = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string | null } }>;
+      choices?: Array<{
+        message?: {
+          content?: string | null;
+          tool_calls?: ProviderToolCall[];
+        };
+      }>;
     };
-    const reply = payload.choices?.[0]?.message?.content?.trim();
+    const message = payload.choices?.[0]?.message;
+    const toolCalls = Array.isArray(message?.tool_calls)
+      ? message.tool_calls.filter(
+          (toolCall) =>
+            toolCall?.type === "function" &&
+            typeof toolCall.id === "string" &&
+            typeof toolCall.function?.name === "string" &&
+            typeof toolCall.function?.arguments === "string",
+        )
+      : [];
+    const content =
+      typeof message?.content === "string" ? message.content.trim() : null;
 
-    if (!reply) {
+    if (!content && toolCalls.length === 0) {
       throw new DeepSeekError(
         "empty_response",
         502,
@@ -116,7 +136,7 @@ async function requestOnce(
       );
     }
 
-    return reply;
+    return { content, toolCalls };
   } catch (error) {
     if (error instanceof DeepSeekError) {
       throw error;
@@ -142,10 +162,11 @@ async function requestOnce(
   }
 }
 
-export async function requestDeepSeekReply(
+export async function requestDeepSeekCompletion(
   messages: AssistantProviderMessage[],
   apiKey: string | undefined,
-): Promise<string> {
+  tools: ProviderToolDefinition[] = [],
+): Promise<DeepSeekCompletion> {
   const normalizedApiKey = apiKey?.trim();
   if (!normalizedApiKey) {
     throw new DeepSeekError(
@@ -159,7 +180,7 @@ export async function requestDeepSeekReply(
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     try {
-      return await requestOnce(messages, normalizedApiKey);
+      return await requestOnce(messages, normalizedApiKey, tools);
     } catch (error) {
       const failure =
         error instanceof DeepSeekError

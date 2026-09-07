@@ -4,30 +4,23 @@ import {
   SendAssistantMessageResponse,
 } from "@workspace/api-zod";
 import {
-  DeepSeekError,
-  requestDeepSeekReply,
-  type AssistantProviderMessage,
-} from "../services/deepseek";
+  AssistantServiceError,
+  runAssistant,
+} from "../services/ai/assistant-service";
+import { DeepSeekError } from "../services/ai/deepseek";
+import {
+  MAX_MESSAGE_LENGTH,
+  sanitizeConversationHistory,
+  sanitizeConversationText,
+} from "../services/conversation/history";
+import { createActivityLogger } from "../services/audit/activity";
+import { createIntegrationRegistry } from "../services/integrations";
+import { createRequestMemoryStore } from "../services/memory";
+import { createToolRegistry } from "../services/tools";
 
 const router: IRouter = Router();
-const MAX_MESSAGE_LENGTH = 4000;
-
-const SYSTEM_PROMPT = [
-  "You are Jarvis, Faiz's personal assistant.",
-  "Be helpful, smart, practical, concise, and business-focused.",
-  "Faiz runs or supports a typing centre. Prioritize useful help with typing, document formatting, applications, forms, customer messages, Malayalam/English translation, office workflows, checklists, and small business decisions.",
-  "Reply in the language the user primarily uses. If they mix Malayalam and English, naturally mix both.",
-  "You may use short headings and bullets when useful. Do not pretend to have completed actions you cannot perform.",
-  "When a request is unclear, ask one focused follow-up question.",
-].join(" ");
-
-function sanitizeText(value: string): string {
-  return value
-    .normalize("NFKC")
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
-    .replace(/\r\n?/g, "\n")
-    .trim();
-}
+const toolRegistry = createToolRegistry();
+const integrationRegistry = createIntegrationRegistry();
 
 router.post("/assistant/chat", async (req, res): Promise<void> => {
   const parsed = SendAssistantMessageBody.safeParse(req.body);
@@ -40,51 +33,60 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
     return;
   }
 
-  const message = sanitizeText(parsed.data.message);
-  const history = (parsed.data.history ?? [])
-    .map((item) => ({
-      role: item.role,
-      content: sanitizeText(item.content),
-    }))
-    .filter((item) => item.content.length > 0);
+  const message = sanitizeConversationText(parsed.data.message);
+  const history = sanitizeConversationHistory(parsed.data.history ?? []);
 
   if (
     !message ||
     message.length > MAX_MESSAGE_LENGTH ||
-    history.some((item) => item.content.length > MAX_MESSAGE_LENGTH)
+    (parsed.data.history ?? []).some(
+      (item) =>
+        sanitizeConversationText(item.content).length > MAX_MESSAGE_LENGTH,
+    )
   ) {
-    res.status(400).json({ error: "Please send a non-empty message under 4000 characters." });
+    res
+      .status(400)
+      .json({ error: "Please send a non-empty message under 4000 characters." });
     return;
   }
 
-  const messages: AssistantProviderMessage[] = [
-    { role: "system" as const, content: SYSTEM_PROMPT },
-    ...history.map((item) => ({
-      role: item.role,
-      content: item.content,
-    })),
-    { role: "user" as const, content: message },
-  ];
+  const activity = createActivityLogger({
+    info: (metadata, messageText) => req.log.info(metadata, messageText),
+    warn: (metadata, messageText) => req.log.warn(metadata, messageText),
+  });
 
   try {
-    const reply = await requestDeepSeekReply(
-      messages,
-      process.env.DEEPSEEK_API_KEY,
-    );
-    res.json(SendAssistantMessageResponse.parse({ reply }));
+    const result = await runAssistant({
+      message,
+      history,
+      apiKey: process.env.DEEPSEEK_API_KEY,
+      toolRegistry,
+      memory: createRequestMemoryStore(),
+      integrations: integrationRegistry,
+      activity,
+    });
+
+    res.json(SendAssistantMessageResponse.parse({ reply: result.reply }));
   } catch (error) {
     const failure =
-      error instanceof DeepSeekError
+      error instanceof DeepSeekError || error instanceof AssistantServiceError
         ? error
-        : new DeepSeekError(
-            "network",
+        : new AssistantServiceError(
+            "tool_execution",
             502,
-            "Jarvis could not reach DeepSeek. Please try again.",
+            "Jarvis could not complete the request. Please try again.",
           );
 
+    activity.record("assistant_failed", { status: failure.status });
     req.log.warn(
-      { status: failure.status, kind: failure.kind },
-      "DeepSeek request failed",
+      {
+        status: failure.status,
+        kind:
+          error instanceof DeepSeekError || error instanceof AssistantServiceError
+            ? error.name
+            : "unknown",
+      },
+      "Jarvis request failed",
     );
     res.status(failure.status).json({ error: failure.message });
   }

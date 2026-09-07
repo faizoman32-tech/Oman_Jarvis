@@ -25,19 +25,28 @@ Jarvis is Faiz's mobile-first personal assistant for bilingual chat, browser voi
 
 - `artifacts/jarvis-assistant/src/App.tsx` — responsive chat shell, browser speech recognition, and speech synthesis
 - `artifacts/jarvis-assistant/src/index.css` — Jarvis visual system and responsive styling
-- `artifacts/api-server/src/routes/assistant.ts` — server-only DeepSeek chat route
+- `artifacts/api-server/src/routes/assistant.ts` — request validation and assistant API boundary
+- `artifacts/api-server/src/services/ai/` — DeepSeek transport and tool-aware assistant orchestration
+- `artifacts/api-server/src/services/tools/` — explicit Tool Registry and safe tool implementations
+- `artifacts/api-server/src/services/conversation/` — conversation sanitization and provider message construction
+- `artifacts/api-server/src/services/memory/` — request-scoped memory seam for future durable memory
+- `artifacts/api-server/src/services/integrations/` — empty integration seam; no external services connected
+- `artifacts/api-server/src/services/audit/` — sanitized activity/audit logging
 - `lib/api-spec/openapi.yaml` — source of truth for the assistant chat contract
 
 ## Architecture decisions
 
 - The browser never receives `DEEPSEEK_API_KEY`; all model calls go through the shared API server.
 - The assistant sends recent conversation history with each request and stores the active conversation in versioned browser storage so it survives refreshes.
+- AI orchestration may execute only tools exposed by the server-side Tool Registry; it never accepts arbitrary operating-system commands.
+- Tools declare a name, description, input schema, execution function, and permission level. Confirmation-required tools are blocked until explicitly confirmed.
 - Voice input/output use browser-native APIs so the first version needs no audio storage or third-party voice service.
 - Missing keys and DeepSeek failures return explicit, safe API errors; the client never turns provider failures into fabricated assistant replies.
 
 ## Product
 
 - English and Malayalam chat with a practical, business-focused Jarvis personality
+- Safe `get_current_time` tool with DeepSeek function-calling round trips
 - Text input plus browser SpeechRecognition microphone input
 - Browser SpeechSynthesis voice replies with per-message speak controls
 - Responsive mobile/desktop console with starter prompts, retry, copy, and new conversation controls
