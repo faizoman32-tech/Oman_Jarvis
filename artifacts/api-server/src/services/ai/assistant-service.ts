@@ -1,8 +1,4 @@
-import {
-  requestDeepSeekCompletion,
-  type DeepSeekError,
-} from "./deepseek";
-import type { AssistantProviderMessage } from "./types";
+import type { AIProvider } from "./types";
 import {
   buildProviderMessages,
   type ConversationHistoryItem,
@@ -48,12 +44,12 @@ export class AssistantServiceError extends Error {
 export type AssistantServiceInput = {
   message: string;
   history: ConversationHistoryItem[];
-  apiKey: string | undefined;
   toolRegistry: ToolRegistry;
   memory: MemoryStore;
   integrations: IntegrationRegistry;
   activity: ActivityLogger;
   signal?: AbortSignal;
+  provider: AIProvider;
 };
 
 export async function runAssistant(
@@ -84,24 +80,18 @@ export async function runAssistant(
   input.activity.record("assistant_request");
 
   while (toolRounds <= MAX_TOOL_ROUNDS) {
-    let completion;
-    try {
-      completion = await requestDeepSeekCompletion(
-        messages,
-        input.apiKey,
-        tools,
-        input.signal,
-      );
-    } catch (error) {
-      throw error as DeepSeekError;
-    }
+    const completion = await input.provider.complete(
+      messages,
+      tools,
+      input.signal,
+    );
 
     if (completion.toolCalls.length === 0) {
       if (!completion.content) {
         throw new AssistantServiceError(
           "tool_execution",
           502,
-          "Jarvis received no final response from DeepSeek.",
+          "Jarvis received no final response from the AI provider.",
         );
       }
 

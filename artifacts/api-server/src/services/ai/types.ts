@@ -24,7 +24,17 @@ export type ProviderToolDefinition = {
   };
 };
 
-export type DeepSeekCompletion = {
+export type ProviderCompletion = {
   content: string | null;
   toolCalls: ProviderToolCall[];
+};
+
+export type AIProvider = {
+  readonly id: string;
+  readonly model: string;
+  complete: (
+    messages: AssistantProviderMessage[],
+    tools: ProviderToolDefinition[],
+    signal?: AbortSignal,
+  ) => Promise<ProviderCompletion>;
 };

@@ -10,7 +10,8 @@ Jarvis is Faiz's mobile-first personal assistant for bilingual chat, browser voi
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
 - `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DEEPSEEK_API_KEY` — server-side DeepSeek key; when absent, chat returns a clear configuration error
+- Required secret: `OPENROUTER_API_KEY` — server-side OpenRouter key for free-tier models; when absent, chat returns a clear configuration error
+- Optional env: `OPENROUTER_MODEL` — must end in `:free`; defaults to the catalog-verified `google/gemma-4-31b-it:free`
 
 ## Stack
 
@@ -26,7 +27,7 @@ Jarvis is Faiz's mobile-first personal assistant for bilingual chat, browser voi
 - `artifacts/jarvis-assistant/src/App.tsx` — responsive chat shell, browser speech recognition, and speech synthesis
 - `artifacts/jarvis-assistant/src/index.css` — Jarvis visual system and responsive styling
 - `artifacts/api-server/src/routes/assistant.ts` — request validation and assistant API boundary
-- `artifacts/api-server/src/services/ai/` — DeepSeek transport and tool-aware assistant orchestration
+- `artifacts/api-server/src/services/ai/` — provider abstraction, OpenRouter free-tier transport, and tool-aware assistant orchestration
 - `artifacts/api-server/src/services/tools/` — explicit Tool Registry and safe tool implementations
 - `artifacts/api-server/src/services/conversation/` — conversation sanitization and provider message construction
 - `artifacts/api-server/src/services/memory/` — request-scoped memory seam for future durable memory
@@ -36,17 +37,18 @@ Jarvis is Faiz's mobile-first personal assistant for bilingual chat, browser voi
 
 ## Architecture decisions
 
-- The browser never receives `DEEPSEEK_API_KEY`; all model calls go through the shared API server.
+- The browser never receives `OPENROUTER_API_KEY`; all model calls go through the shared API server.
+- OpenRouter is restricted to model IDs ending in `:free`; there is no paid-model or DeepSeek fallback.
 - The assistant sends recent conversation history with each request and stores the active conversation in versioned browser storage so it survives refreshes.
 - AI orchestration may execute only tools exposed by the server-side Tool Registry; it never accepts arbitrary operating-system commands.
 - Tools declare a name, description, input schema, execution function, and permission level. Confirmation-required tools are blocked until explicitly confirmed.
 - Voice input/output use browser-native APIs so the first version needs no audio storage or third-party voice service.
-- Missing keys and DeepSeek failures return explicit, safe API errors; the client never turns provider failures into fabricated assistant replies.
+- Missing keys and AI provider failures return explicit, safe API errors; the client never turns provider failures into fabricated assistant replies.
 
 ## Product
 
 - English and Malayalam chat with a practical, business-focused Jarvis personality
-- Safe `get_current_time` tool with DeepSeek function-calling round trips
+- Safe `get_current_time` tool with provider-neutral function-calling round trips
 - Text input plus browser SpeechRecognition microphone input
 - Browser SpeechSynthesis voice replies with per-message speak controls
 - Responsive mobile/desktop console with starter prompts, retry, copy, and new conversation controls
@@ -57,7 +59,7 @@ Jarvis is Faiz's mobile-first personal assistant for bilingual chat, browser voi
 
 ## Gotchas
 
-- Live DeepSeek responses depend on the configured key having available quota; upstream failures are retried when transient and then shown as a real error.
+- Live OpenRouter responses depend on the configured key and the selected free model's availability/rate limits; upstream failures are retried when transient and then shown as a real error.
 - SpeechRecognition support varies by browser; the composer remains available everywhere.
 
 ## Pointers

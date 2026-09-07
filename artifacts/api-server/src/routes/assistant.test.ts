@@ -10,8 +10,9 @@ import {
   ToolRegistry,
 } from "../services/tools";
 
-const API_KEY = "deepseek-test-key-that-must-stay-private";
-const originalApiKey = process.env.DEEPSEEK_API_KEY;
+const API_KEY = "openrouter-test-key-that-must-stay-private";
+const originalApiKey = process.env.OPENROUTER_API_KEY;
+const originalModel = process.env.OPENROUTER_MODEL;
 const originalFetch = globalThis.fetch;
 
 type AssistantResponse = {
@@ -71,9 +72,14 @@ beforeEach(async () => {
 afterEach(async () => {
   globalThis.fetch = originalFetch;
   if (originalApiKey === undefined) {
-    delete process.env.DEEPSEEK_API_KEY;
+    delete process.env.OPENROUTER_API_KEY;
   } else {
-    process.env.DEEPSEEK_API_KEY = originalApiKey;
+    process.env.OPENROUTER_API_KEY = originalApiKey;
+  }
+  if (originalModel === undefined) {
+    delete process.env.OPENROUTER_MODEL;
+  } else {
+    process.env.OPENROUTER_MODEL = originalModel;
   }
   await new Promise<void>((resolve, reject) => {
     server.close((error) => (error ? reject(error) : resolve()));
@@ -81,8 +87,8 @@ afterEach(async () => {
 });
 
 describe("POST /api/assistant/chat", () => {
-  it("returns the DeepSeek reply and advertises the registered tool", async () => {
-    process.env.DEEPSEEK_API_KEY = API_KEY;
+  it("returns the OpenRouter reply and advertises the registered tool", async () => {
+    process.env.OPENROUTER_API_KEY = API_KEY;
     let requestUrl = "";
     let requestInit: RequestInit | undefined;
     globalThis.fetch = async (input, init) => {
@@ -100,7 +106,7 @@ describe("POST /api/assistant/chat", () => {
 
     assert.equal(response.status, 200);
     assert.deepEqual(body, { reply: "Live Jarvis response." });
-    assert.equal(requestUrl, "https://api.deepseek.com/chat/completions");
+    assert.equal(requestUrl, "https://openrouter.ai/api/v1/chat/completions");
     assert(requestInit);
     assert.equal(requestInit.method, "POST");
     assert.equal(
@@ -116,7 +122,7 @@ describe("POST /api/assistant/chat", () => {
       }>;
       messages: Array<{ role: string; content: string }>;
     };
-    assert.equal(requestBody.model, "deepseek-chat");
+    assert.equal(requestBody.model, "google/gemma-4-31b-it:free");
     assert.equal(requestBody.tools.length, 1);
     assert.equal(requestBody.tools[0]?.function.name, "get_current_time");
     assert.equal(requestBody.tools[0]?.function.parameters.type, "object");
@@ -135,8 +141,8 @@ describe("POST /api/assistant/chat", () => {
     assert(!logOutput.includes(API_KEY));
   });
 
-  it("completes the DeepSeek tool-selection and tool-result flow", async () => {
-    process.env.DEEPSEEK_API_KEY = API_KEY;
+  it("completes the OpenRouter tool-selection and tool-result flow", async () => {
+    process.env.OPENROUTER_API_KEY = API_KEY;
     const requestBodies: Array<{
       messages: Array<{
         role: string;
@@ -212,9 +218,9 @@ describe("POST /api/assistant/chat", () => {
   });
 
   it("rejects empty or control-only user input", async () => {
-    process.env.DEEPSEEK_API_KEY = API_KEY;
+    process.env.OPENROUTER_API_KEY = API_KEY;
     globalThis.fetch = async () => {
-      throw new Error("DeepSeek must not be called for invalid input");
+      throw new Error("OpenRouter must not be called for invalid input");
     };
 
     const { response, body } = await requestChat("\u0000 \t\n");
@@ -226,21 +232,36 @@ describe("POST /api/assistant/chat", () => {
   });
 
   it("returns a real configuration error when the API key is missing", async () => {
-    delete process.env.DEEPSEEK_API_KEY;
+    delete process.env.OPENROUTER_API_KEY;
     globalThis.fetch = async () => {
-      throw new Error("DeepSeek must not be called without a key");
+      throw new Error("OpenRouter must not be called without a key");
     };
 
     const { response, body } = await requestChat("Hello");
 
     assert.equal(response.status, 503);
     assert.deepEqual(body, {
-      error: "Jarvis is not configured yet. Please add the DeepSeek API key.",
+      error: "Jarvis is not configured yet. Please add the OpenRouter API key.",
     });
   });
 
-  it("does not fabricate an answer after a DeepSeek account failure", async () => {
-    process.env.DEEPSEEK_API_KEY = API_KEY;
+  it("rejects paid OpenRouter model configuration before making a request", async () => {
+    process.env.OPENROUTER_API_KEY = API_KEY;
+    process.env.OPENROUTER_MODEL = "google/gemma-4-31b-it";
+    globalThis.fetch = async () => {
+      throw new Error("Paid model configuration must not reach OpenRouter");
+    };
+
+    const { response, body } = await requestChat("Hello");
+
+    assert.equal(response.status, 503);
+    assert.deepEqual(body, {
+      error: "Jarvis is restricted to free OpenRouter models only.",
+    });
+  });
+
+  it("does not fabricate an answer after an OpenRouter account failure", async () => {
+    process.env.OPENROUTER_API_KEY = API_KEY;
     globalThis.fetch = async () =>
       makeResponse(
         {
@@ -257,14 +278,14 @@ describe("POST /api/assistant/chat", () => {
 
     assert.equal(response.status, 503);
     assert.deepEqual(body, {
-      error: "DeepSeek is currently unavailable for this account.",
+      error: "The selected OpenRouter model is unavailable without paid credits.",
     });
     assert(!JSON.stringify(body).includes(API_KEY));
     assert(!logOutput.includes(API_KEY));
   });
 
   it("retries transient provider failures and returns the live reply", async () => {
-    process.env.DEEPSEEK_API_KEY = API_KEY;
+    process.env.OPENROUTER_API_KEY = API_KEY;
     let attempts = 0;
     globalThis.fetch = async () =>
       (++attempts < 3
@@ -281,7 +302,7 @@ describe("POST /api/assistant/chat", () => {
   });
 
   it("returns a real timeout error without exposing provider details", async () => {
-    process.env.DEEPSEEK_API_KEY = API_KEY;
+    process.env.OPENROUTER_API_KEY = API_KEY;
     const originalSetTimeout = globalThis.setTimeout;
     let attempts = 0;
 
@@ -300,7 +321,7 @@ describe("POST /api/assistant/chat", () => {
 
       assert.equal(response.status, 504);
       assert.deepEqual(body, {
-        error: "DeepSeek took too long to respond. Please try again.",
+        error: "OpenRouter took too long to respond. Please try again.",
       });
       assert.equal(attempts, 3);
       assert(!JSON.stringify(body).includes(API_KEY));
@@ -310,8 +331,8 @@ describe("POST /api/assistant/chat", () => {
     }
   });
 
-  it("returns a real error when DeepSeek provides no usable content", async () => {
-    process.env.DEEPSEEK_API_KEY = API_KEY;
+  it("returns a real error when OpenRouter provides no usable content", async () => {
+    process.env.OPENROUTER_API_KEY = API_KEY;
     globalThis.fetch = async () =>
       makeResponse({ choices: [{ message: { content: "   " } }] });
 
@@ -319,12 +340,12 @@ describe("POST /api/assistant/chat", () => {
 
     assert.equal(response.status, 502);
     assert.deepEqual(body, {
-      error: "DeepSeek returned no usable response.",
+      error: "OpenRouter returned no usable response.",
     });
   });
 
   it("preserves Malayalam input and returns a safe error on provider failure", async () => {
-    process.env.DEEPSEEK_API_KEY = API_KEY;
+    process.env.OPENROUTER_API_KEY = API_KEY;
     globalThis.fetch = async () =>
       makeResponse({ error: { message: `Provider detail ${API_KEY}` } }, 500);
 
@@ -334,14 +355,14 @@ describe("POST /api/assistant/chat", () => {
 
     assert.equal(response.status, 502);
     assert.deepEqual(body, {
-      error: "DeepSeek is unavailable right now. Please try again.",
+      error: "OpenRouter is unavailable right now. Please try again.",
     });
     assert(!JSON.stringify(body).includes(API_KEY));
     assert(!logOutput.includes(API_KEY));
   });
 
-  it("aborts DeepSeek and skips the error response when the client disconnects", async () => {
-    process.env.DEEPSEEK_API_KEY = API_KEY;
+  it("aborts OpenRouter and skips the error response when the client disconnects", async () => {
+    process.env.OPENROUTER_API_KEY = API_KEY;
     let requestSignal: AbortSignal | undefined;
     let providerStartedResolve!: () => void;
     let providerAbortedResolve!: () => void;

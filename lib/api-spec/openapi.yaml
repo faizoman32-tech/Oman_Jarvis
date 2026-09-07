@@ -51,26 +51,26 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        "429":
-          description: DeepSeek is temporarily busy
+         "429":
+           description: AI provider free-tier limit reached
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        "502":
-          description: DeepSeek unavailable
+         "502":
+           description: AI provider unavailable
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        "503":
-          description: Assistant is not configured or the DeepSeek account is unavailable
+         "503":
+           description: Assistant is not configured or the selected free provider model is unavailable
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        "504":
-          description: DeepSeek timed out
+         "504":
+           description: AI provider timed out
           content:
             application/json:
               schema:

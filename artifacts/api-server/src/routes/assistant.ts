@@ -7,7 +7,8 @@ import {
   AssistantServiceError,
   runAssistant,
 } from "../services/ai/assistant-service";
-import { DeepSeekError } from "../services/ai/deepseek";
+import { ProviderError } from "../services/ai/provider";
+import { createOpenRouterProvider } from "../services/ai/openrouter";
 import {
   MAX_MESSAGE_LENGTH,
   sanitizeConversationHistory,
@@ -72,7 +73,7 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
     const result = await runAssistant({
       message,
       history,
-      apiKey: process.env.DEEPSEEK_API_KEY,
+      provider: createOpenRouterProvider(),
       toolRegistry,
       memory: createRequestMemoryStore(),
       integrations: integrationRegistry,
@@ -96,7 +97,7 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
     }
 
     const failure =
-      error instanceof DeepSeekError || error instanceof AssistantServiceError
+      error instanceof ProviderError || error instanceof AssistantServiceError
         ? error
         : new AssistantServiceError(
             "tool_execution",
@@ -109,7 +110,7 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
       {
         status: failure.status,
         kind:
-          error instanceof DeepSeekError || error instanceof AssistantServiceError
+          error instanceof ProviderError || error instanceof AssistantServiceError
             ? error.name
             : "unknown",
       },
