@@ -122,7 +122,10 @@ describe("POST /api/assistant/chat", () => {
       }>;
       messages: Array<{ role: string; content: string }>;
     };
-    assert.equal(requestBody.model, "google/gemma-4-31b-it:free");
+    assert.equal(
+      requestBody.model,
+      "nvidia/nemotron-3-ultra-550b-a55b:free",
+    );
     assert.equal(requestBody.tools.length, 1);
     assert.equal(requestBody.tools[0]?.function.name, "get_current_time");
     assert.equal(requestBody.tools[0]?.function.parameters.type, "object");

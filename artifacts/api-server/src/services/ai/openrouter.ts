@@ -8,7 +8,8 @@ import type {
 import { ProviderError, type ProviderTransport } from "./provider";
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
-const DEFAULT_OPENROUTER_MODEL = "google/gemma-4-31b-it:free";
+const DEFAULT_OPENROUTER_MODEL =
+  "nvidia/nemotron-3-ultra-550b-a55b:free";
 const OPENROUTER_TIMEOUT_MS = 12_000;
 const MAX_ATTEMPTS = 3;
 

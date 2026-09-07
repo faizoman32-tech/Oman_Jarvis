@@ -11,7 +11,7 @@ Jarvis is Faiz's mobile-first personal assistant for bilingual chat, browser voi
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
 - `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
 - Required secret: `OPENROUTER_API_KEY` — server-side OpenRouter key for free-tier models; when absent, chat returns a clear configuration error
-- Optional env: `OPENROUTER_MODEL` — must end in `:free`; defaults to the catalog-verified `google/gemma-4-31b-it:free`
+- Optional env: `OPENROUTER_MODEL` — must end in `:free`; defaults to the catalog-verified `nvidia/nemotron-3-ultra-550b-a55b:free`
 
 ## Stack
 
