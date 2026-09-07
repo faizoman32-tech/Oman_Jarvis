@@ -46,7 +46,10 @@ function buildFallbackReply(message: string, hasApiKey: boolean): string {
 router.post("/assistant/chat", async (req, res): Promise<void> => {
   const parsed = SendAssistantMessageBody.safeParse(req.body);
   if (!parsed.success) {
-    req.log.warn({ errors: parsed.error.flatten() }, "Invalid assistant message");
+    req.log.warn(
+      { errors: parsed.error.flatten() },
+      "Invalid assistant message",
+    );
     res.status(400).json({ error: "Please send a valid message." });
     return;
   }
@@ -122,7 +125,9 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
     const reply = payload.choices?.[0]?.message?.content?.trim();
 
     if (!reply) {
-      req.log.warn("DeepSeek returned an empty response; returning Jarvis fallback");
+      req.log.warn(
+        "DeepSeek returned an empty response; returning Jarvis fallback",
+      );
       res.json(
         SendAssistantMessageResponse.parse({
           reply: buildFallbackReply(message, true),
@@ -133,11 +138,8 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
     }
 
     res.json(SendAssistantMessageResponse.parse({ reply, demoMode: false }));
-  } catch (error) {
-    req.log.warn(
-      { error: error instanceof Error ? error.message : "unknown error" },
-      "DeepSeek request failed; returning Jarvis fallback",
-    );
+  } catch {
+    req.log.warn("DeepSeek request failed; returning Jarvis fallback");
     res.json(
       SendAssistantMessageResponse.parse({
         reply: buildFallbackReply(message, true),

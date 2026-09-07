@@ -1,0 +1,1 @@
+- [Provider secret logging](provider-secret-logging.md) — never log raw provider exception messages from credentialed API calls.
