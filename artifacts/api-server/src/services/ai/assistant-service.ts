@@ -53,6 +53,7 @@ export type AssistantServiceInput = {
   memory: MemoryStore;
   integrations: IntegrationRegistry;
   activity: ActivityLogger;
+  signal?: AbortSignal;
 };
 
 export async function runAssistant(
@@ -89,6 +90,7 @@ export async function runAssistant(
         messages,
         input.apiKey,
         tools,
+        input.signal,
       );
     } catch (error) {
       throw error as DeepSeekError;

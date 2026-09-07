@@ -55,6 +55,19 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
     warn: (metadata, messageText) => req.log.warn(metadata, messageText),
   });
 
+  const controller = new AbortController();
+  let clientDisconnected = req.aborted || res.destroyed;
+  const abortForClientDisconnect = () => {
+    if (res.writableEnded) {
+      return;
+    }
+
+    clientDisconnected = true;
+    controller.abort();
+  };
+  req.once("aborted", abortForClientDisconnect);
+  res.once("close", abortForClientDisconnect);
+
   try {
     const result = await runAssistant({
       message,
@@ -64,10 +77,24 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
       memory: createRequestMemoryStore(),
       integrations: integrationRegistry,
       activity,
+      signal: controller.signal,
     });
+
+    if (clientDisconnected || res.writableEnded) {
+      return;
+    }
 
     res.json(SendAssistantMessageResponse.parse({ reply: result.reply }));
   } catch (error) {
+    if (
+      clientDisconnected ||
+      req.aborted ||
+      res.destroyed ||
+      res.writableEnded
+    ) {
+      return;
+    }
+
     const failure =
       error instanceof DeepSeekError || error instanceof AssistantServiceError
         ? error
@@ -89,6 +116,9 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
       "Jarvis request failed",
     );
     res.status(failure.status).json({ error: failure.message });
+  } finally {
+    req.off("aborted", abortForClientDisconnect);
+    res.off("close", abortForClientDisconnect);
   }
 });
 

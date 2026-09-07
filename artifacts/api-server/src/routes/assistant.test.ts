@@ -266,14 +266,12 @@ describe("POST /api/assistant/chat", () => {
   it("retries transient provider failures and returns the live reply", async () => {
     process.env.DEEPSEEK_API_KEY = API_KEY;
     let attempts = 0;
-    globalThis.fetch = async () => {
-      attempts += 1;
-      return attempts < 3
+    globalThis.fetch = async () =>
+      (++attempts < 3
         ? makeResponse({ error: { code: "temporary" } }, 503)
         : makeResponse({
             choices: [{ message: { content: "Recovered live reply." } }],
-          });
-    };
+          }));
 
     const { response, body } = await requestChat("Try again");
 
@@ -339,6 +337,56 @@ describe("POST /api/assistant/chat", () => {
       error: "DeepSeek is unavailable right now. Please try again.",
     });
     assert(!JSON.stringify(body).includes(API_KEY));
+    assert(!logOutput.includes(API_KEY));
+  });
+
+  it("aborts DeepSeek and skips the error response when the client disconnects", async () => {
+    process.env.DEEPSEEK_API_KEY = API_KEY;
+    let requestSignal: AbortSignal | undefined;
+    let providerStartedResolve!: () => void;
+    let providerAbortedResolve!: () => void;
+    const providerStarted = new Promise<void>((resolve) => {
+      providerStartedResolve = resolve;
+    });
+    const providerAborted = new Promise<void>((resolve) => {
+      providerAbortedResolve = resolve;
+    });
+
+    globalThis.fetch = async (_input, init) => {
+      requestSignal = init?.signal ?? undefined;
+      providerStartedResolve();
+
+      await new Promise<void>((_resolve, reject) => {
+        requestSignal?.addEventListener(
+          "abort",
+          () => {
+            providerAbortedResolve();
+            reject(new DOMException("The operation was aborted.", "AbortError"));
+          },
+          { once: true },
+        );
+      });
+
+      throw new Error("The provider should have been aborted");
+    };
+
+    const clientController = new AbortController();
+    const clientResponse = originalFetch(`${baseUrl}/api/assistant/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "Help me make a checklist" }),
+      signal: clientController.signal,
+    });
+
+    await providerStarted;
+    clientController.abort();
+    await clientResponse.catch(() => undefined);
+    await providerAborted;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    assert(requestSignal);
+    assert.equal(requestSignal.aborted, true);
+    assert(!logOutput.includes("Jarvis request failed"));
     assert(!logOutput.includes(API_KEY));
   });
 });

@@ -39,8 +39,22 @@ function isRetryableStatus(status: number): boolean {
   return status === 408 || status === 425 || status === 429 || status >= 500;
 }
 
-function wait(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+function wait(milliseconds: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
+  }
+
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, milliseconds);
+    const abort = () => {
+      clearTimeout(timeout);
+      reject(new DOMException("The operation was aborted.", "AbortError"));
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+  });
 }
 
 function getUpstreamError(status: number): DeepSeekError {
@@ -81,8 +95,15 @@ async function requestOnce(
   messages: AssistantProviderMessage[],
   apiKey: string,
   tools: ProviderToolDefinition[],
+  signal?: AbortSignal,
 ): Promise<DeepSeekCompletion> {
   const controller = new AbortController();
+  const abortFromParent = () => controller.abort();
+  if (signal?.aborted) {
+    controller.abort();
+  } else {
+    signal?.addEventListener("abort", abortFromParent, { once: true });
+  }
   const timeout = setTimeout(() => controller.abort(), DEEPSEEK_TIMEOUT_MS);
 
   try {
@@ -159,6 +180,7 @@ async function requestOnce(
     );
   } finally {
     clearTimeout(timeout);
+    signal?.removeEventListener("abort", abortFromParent);
   }
 }
 
@@ -166,6 +188,7 @@ export async function requestDeepSeekCompletion(
   messages: AssistantProviderMessage[],
   apiKey: string | undefined,
   tools: ProviderToolDefinition[] = [],
+  signal?: AbortSignal,
 ): Promise<DeepSeekCompletion> {
   const normalizedApiKey = apiKey?.trim();
   if (!normalizedApiKey) {
@@ -180,7 +203,7 @@ export async function requestDeepSeekCompletion(
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     try {
-      return await requestOnce(messages, normalizedApiKey, tools);
+      return await requestOnce(messages, normalizedApiKey, tools, signal);
     } catch (error) {
       const failure =
         error instanceof DeepSeekError
@@ -193,11 +216,15 @@ export async function requestDeepSeekCompletion(
             );
       lastError = failure;
 
+      if (signal?.aborted) {
+        throw failure;
+      }
+
       if (!failure.retryable || attempt === MAX_ATTEMPTS) {
         throw failure;
       }
 
-      await wait(250 * attempt);
+      await wait(250 * attempt, signal);
     }
   }
 
