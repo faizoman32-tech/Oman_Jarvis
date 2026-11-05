@@ -6,6 +6,18 @@ import {
 } from "@workspace/db";
 
 export const DEFAULT_MEMORY_OWNER_KEY = "default-user";
+
+/**
+ * Clients that are the local owner of this Jarvis install. They keep using the
+ * original "default-user" memories so nothing saved before ownership existed is lost.
+ */
+const LOCAL_MEMORY_CLIENT_IDS = new Set(["jarvis-local", "jarvis-dev"]);
+
+/** Maps an authenticated client to the owner key its memories are stored under. */
+export function memoryOwnerKeyFor(clientId: string | undefined): string {
+  if (!clientId || LOCAL_MEMORY_CLIENT_IDS.has(clientId)) return DEFAULT_MEMORY_OWNER_KEY;
+  return `client:${clientId}`;
+}
 export const MAX_MEMORY_CONTENT_LENGTH = 4000;
 export const MAX_MEMORY_RESULTS = 8;
 
@@ -122,40 +134,91 @@ function significantTokens(value: string): string[] {
   return filtered.length > 0 ? filtered : all;
 }
 
-function scoreMemory(memory: MemoryRecord, queryTokens: string[]): number {
-  if (queryTokens.length === 0) return 0;
-  const searchable = [
-    memory.content,
-    memory.category,
-    memory.projectContext ?? "",
-  ]
-    .join(" ")
-    .toLocaleLowerCase();
-  const content = memory.content.toLocaleLowerCase();
-  let score = 0;
+const RECENCY_HALF_LIFE_DAYS = 90;
+const DAY_MS = 86_400_000;
 
-  for (const token of queryTokens) {
-    if (content.includes(token)) score += 3;
-    else if (searchable.includes(token)) score += 1;
+function tokenMatches(queryToken: string, candidates: Set<string>): "exact" | "prefix" | null {
+  if (candidates.has(queryToken)) return "exact";
+  if (queryToken.length < 4) return null;
+  for (const candidate of candidates) {
+    if (candidate.length >= 4 && (candidate.startsWith(queryToken) || queryToken.startsWith(candidate))) {
+      return "prefix";
+    }
   }
-
-  return score + memory.importance * 0.05;
+  return null;
 }
 
-function sortByRelevance(
+function memoryTokens(memory: MemoryRecord): { content: Set<string>; other: Set<string> } {
+  return {
+    content: new Set(tokens(memory.content)),
+    other: new Set(tokens(`${memory.category} ${memory.projectContext ?? ""}`)),
+  };
+}
+
+/** Whole-word (or word-prefix) relevance, nudged by importance and recency. */
+function scoreMemory(memory: MemoryRecord, queryTokens: string[], now: number): number {
+  if (queryTokens.length === 0) return 0;
+  const { content, other } = memoryTokens(memory);
+  let score = 0;
+  for (const token of queryTokens) {
+    const inContent = tokenMatches(token, content);
+    if (inContent === "exact") score += 3;
+    else if (inContent === "prefix") score += 1.5;
+    else if (tokenMatches(token, other)) score += 1;
+  }
+  if (score === 0) return 0;
+  const ageDays = Math.max(0, now - memory.updatedAt.getTime()) / DAY_MS;
+  return score + memory.importance * 0.05 + 0.25 * Math.pow(0.5, ageDays / RECENCY_HALF_LIFE_DAYS);
+}
+
+/** Ranks memories for a query. Pure, so it can be tested without a database. */
+export function rankMemories(
   memories: MemoryRecord[],
   query: string,
   limit: number,
+  now: number = Date.now(),
 ): MemoryRecord[] {
   const queryTokens = significantTokens(query);
   if (queryTokens.length === 0) return [];
 
   return memories
-    .map((memory) => ({ memory, score: scoreMemory(memory, queryTokens) }))
+    .map((memory) => ({ memory, score: scoreMemory(memory, queryTokens, now) }))
     .filter(({ score }) => score >= 1)
-    .sort((left, right) => right.score - left.score)
+    .sort((left, right) => right.score - left.score || right.memory.updatedAt.getTime() - left.memory.updatedAt.getTime())
     .slice(0, limit)
     .map(({ memory }) => memory);
+}
+
+export type ForgetDecision =
+  | { status: "match"; memory: MemoryRecord }
+  | { status: "ambiguous"; candidates: MemoryRecord[] }
+  | { status: "not_found" };
+
+const MAX_FORGET_CANDIDATES = 5;
+
+/**
+ * Picks the memory a "forget ..." request refers to. Only a memory that matches
+ * every significant word of the request counts as a clear match, and only when it
+ * is the only one; anything less returns candidates so the user can choose.
+ */
+export function decideForget(memories: MemoryRecord[], query: string): ForgetDecision {
+  const queryTokens = significantTokens(query);
+  const ranked = rankMemories(memories, query, Number.MAX_SAFE_INTEGER);
+  if (ranked.length === 0) return { status: "not_found" };
+  const fullMatches = ranked.filter((memory) => {
+    const { content, other } = memoryTokens(memory);
+    return queryTokens.every((token) => tokenMatches(token, content) || tokenMatches(token, other));
+  });
+  if (fullMatches.length === 1) return { status: "match", memory: fullMatches[0]! };
+  return {
+    status: "ambiguous",
+    candidates: (fullMatches.length > 1 ? fullMatches : ranked).slice(0, MAX_FORGET_CANDIDATES),
+  };
+}
+
+/** Comparison form for duplicate detection: case, spacing and end punctuation ignored. */
+function duplicateKey(content: string): string {
+  return normalize(content).toLocaleLowerCase().replace(/[\s.!?।]+$/u, "");
 }
 
 function matchesFilter(memory: MemoryRecord, filters: MemoryListFilters): boolean {
@@ -192,7 +255,7 @@ export class PersistentMemoryStore {
 
   async getRelevantContext(query: string): Promise<MemoryRecord[]> {
     const rows = await this.getAll();
-    return sortByRelevance(rows, query, MAX_MEMORY_RESULTS);
+    return rankMemories(rows, query, MAX_MEMORY_RESULTS);
   }
 
   async create(input: CreateMemoryInput): Promise<MemoryRecord> {
@@ -213,6 +276,24 @@ export class PersistentMemoryStore {
 
     if (!memory) throw new Error("Memory could not be saved.");
     return memory;
+  }
+
+  /**
+   * Saves a memory unless the same content is already stored for this owner; then
+   * the existing memory is kept (raising its importance if the new one is higher).
+   */
+  async remember(input: CreateMemoryInput): Promise<{ memory: MemoryRecord; created: boolean }> {
+    const content = assertSafeMemoryContent(input.content);
+    const key = duplicateKey(content);
+    const existing = (await this.getAll()).find((memory) => duplicateKey(memory.content) === key);
+    if (!existing) {
+      return { memory: await this.create(input), created: true };
+    }
+    const importance = normalizeImportance(input.importance);
+    const memory = await this.update(existing.id, {
+      importance: Math.max(existing.importance, importance),
+    });
+    return { memory, created: false };
   }
 
   async update(id: string, input: UpdateMemoryInput): Promise<MemoryRecord> {
@@ -255,24 +336,24 @@ export class PersistentMemoryStore {
     if (deleted.length === 0) throw new MemoryNotFoundError();
   }
 
-  async forget(query: string, memoryId?: string): Promise<MemoryRecord | null> {
-    let targetId = memoryId;
-    if (!targetId) {
-      const [candidate] = sortByRelevance(await this.getAll(), query, 1);
-      targetId = candidate?.id;
-    }
-    if (!targetId) return null;
+  /**
+   * Deletes the memory a request refers to: by exact id, or by description only when
+   * exactly one memory clearly matches. Otherwise nothing is deleted.
+   */
+  async forget(query: string, memoryId?: string): Promise<ForgetDecision> {
+    const target = memoryId
+      ? memoryId
+      : await this.getAll().then((memories) => {
+          const decision = decideForget(memories, query);
+          return decision.status === "match" ? decision.memory.id : decision;
+        });
+    if (typeof target !== "string") return target;
 
     const [deleted] = await db
       .delete(memoriesTable)
-      .where(
-        and(
-          eq(memoriesTable.id, targetId),
-          eq(memoriesTable.ownerKey, this.ownerKey),
-        ),
-      )
+      .where(and(eq(memoriesTable.id, target), eq(memoriesTable.ownerKey, this.ownerKey)))
       .returning();
-    return deleted ?? null;
+    return deleted ? { status: "match", memory: deleted } : { status: "not_found" };
   }
 
   async clear(): Promise<number> {
@@ -284,6 +365,8 @@ export class PersistentMemoryStore {
   }
 }
 
-export function createPersistentMemoryStore(): PersistentMemoryStore {
-  return new PersistentMemoryStore();
+export function createPersistentMemoryStore(
+  ownerKey: string = DEFAULT_MEMORY_OWNER_KEY,
+): PersistentMemoryStore {
+  return new PersistentMemoryStore(ownerKey);
 }

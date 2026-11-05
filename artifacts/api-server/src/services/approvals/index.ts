@@ -15,6 +15,19 @@ export type ApprovalRequest = {
   expiresAt: Date;
 };
 
+/** Thrown for expected approval state problems; its message is safe to show the user. */
+export class ApprovalStateError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ApprovalStateError";
+  }
+}
+
+/** Stable JSON with sorted object keys, so equal values always serialize identically. */
+export function canonicalJson(value: unknown): string {
+  return canonical(value);
+}
+
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (value && typeof value === "object") {
@@ -67,11 +80,11 @@ export class ApprovalService {
       .where(and(eq(approvalsTable.id, id), eq(approvalsTable.status, "pending"), gt(approvalsTable.expiresAt, this.now())))
       .returning();
     const candidate = approved ?? await this.find(id);
-    if (!candidate || candidate.status !== "approved") throw new Error("Approval is not pending.");
+    if (!candidate || candidate.status !== "approved") throw new ApprovalStateError("Approval is not pending.");
     const [claimed] = await db.update(approvalsTable).set({ status: "executing" })
       .where(and(eq(approvalsTable.id, id), eq(approvalsTable.status, "approved"), gt(approvalsTable.expiresAt, this.now())))
       .returning();
-    if (!claimed) throw new Error("Approval was already consumed or expired.");
+    if (!claimed) throw new ApprovalStateError("Approval was already consumed or expired.");
     return claimed;
   }
 
@@ -88,7 +101,7 @@ export class ApprovalService {
     const [row] = await db.select().from(approvalsTable).where(eq(approvalsTable.id, id)); return row;
   }
   private async status(id: string): Promise<ApprovalStatus> {
-    const row = await this.find(id); if (!row) throw new Error("Approval was not found."); return row.status;
+    const row = await this.find(id); if (!row) throw new ApprovalStateError("Approval was not found."); return row.status;
   }
   private public(row: Approval): ApprovalRequest {
     return { id: row.id, traceId: row.traceId, toolName: row.toolName, permission: row.permission as ToolPermission, preview: row.preview as ToolApprovalPreview, expiresAt: row.expiresAt };

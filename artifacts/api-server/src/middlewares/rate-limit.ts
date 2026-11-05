@@ -117,6 +117,11 @@ export class RateLimiter {
     };
   }
 
+  /** Forgets all counts (used to isolate tests from each other). */
+  reset(): void {
+    this.store.clear();
+  }
+
   getStats(): { totalKeys: number; entries: Array<{ key: string; count: number; resetAt: number }> } {
     const now = Date.now();
     const entries: Array<{ key: string; count: number; resetAt: number }> = [];

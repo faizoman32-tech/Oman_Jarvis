@@ -8,6 +8,7 @@ import { createApp } from "../app";
 import { ToolRegistry } from "../services/tools";
 import { createAssistantRouter } from "./assistant";
 import { ApprovalService } from "../services/approvals";
+import { strictRateLimiter } from "../middlewares/rate-limit";
 
 const API_KEY = "openrouter-test-key-that-must-stay-private";
 const originalApiKey = process.env.OPENROUTER_API_KEY;
@@ -56,6 +57,8 @@ async function requestChat(
 }
 
 beforeEach(async () => {
+  // Every test starts with a fresh chat rate-limit budget.
+  strictRateLimiter.reset();
   logOutput = "";
   const logStream = new Writable({
     write(chunk, _encoding, callback) {

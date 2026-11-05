@@ -13,6 +13,7 @@ Jarvis is Faiz's mobile-first personal assistant for bilingual chat, browser voi
 - Required secret: `OPENROUTER_API_KEY` — server-side OpenRouter key for free-tier models; when absent, chat returns a clear configuration error
 - Optional env: `OPENROUTER_MODEL` — must end in `:free`; defaults to the catalog-verified `nvidia/nemotron-3-ultra-550b-a55b:free`
 - Optional env: `BRAVE_SEARCH_API_KEY` — server-side Brave Search API key; when absent, the `web_search` tool is not offered to the model
+- Streaming chat: `POST /api/chat/stream` (Server-Sent Events) with task tracking in `jarvis_agent_runs`; `GET /api/runs/:id`, `GET /api/runs?conversationId=`, `POST /api/runs/:id/cancel`. See `Milestones/Phase 6.txt`.
 
 ## Stack
 

@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { after, describe, it } from "node:test";
-import { fileOpsTool, SANDBOX_DIR } from "./file-ops";
+import { fileOpsTool, MAX_READ_BYTES, SANDBOX_DIR } from "./file-ops";
 import { ToolRegistry } from "./registry";
 import { ToolHandlerError } from "./types";
 
@@ -51,6 +51,18 @@ describe("file_ops tool", () => {
 
     assert.deepEqual(await run({ operation: "delete", path }), { path, deleted: true });
     await assert.rejects(run({ operation: "read", path }), /File not found/);
+  });
+
+  it("refuses to read files over the size limit instead of loading them", async () => {
+    const path = `${testDir}/big.txt`;
+    await run({ operation: "write", path, content: "x".repeat(MAX_READ_BYTES + 1) });
+
+    await assert.rejects(run({ operation: "read", path }), (error: unknown) => {
+      assert(error instanceof ToolHandlerError);
+      assert.match(error.message, /too large to read/);
+      return true;
+    });
+    await assert.rejects(run({ operation: "read", path: `${testDir}` }), /Not a file/);
   });
 
   it("denies every path that escapes the sandbox", async () => {

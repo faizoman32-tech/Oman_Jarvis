@@ -22,6 +22,7 @@ export const HealthCheckResponse = zod.object({
  * @summary Send a message to Jarvis
  */
 export const sendAssistantMessageBodyConversationIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+export const sendAssistantMessageBodyClientRequestIdRegExp = new RegExp('^[A-Za-z0-9_-]{8,100}$');
 export const sendAssistantMessageBodyMessageMax = 4000;
 
 export const sendAssistantMessageBodyHistoryItemContentMax = 4000;
@@ -32,6 +33,7 @@ export const sendAssistantMessageBodyHistoryMax = 20;
 
 export const SendAssistantMessageBody = zod.object({
   "conversationId": zod.string().regex(sendAssistantMessageBodyConversationIdRegExp).optional().describe('Optional id of the persisted conversation this message belongs to.'),
+  "clientRequestId": zod.string().regex(sendAssistantMessageBodyClientRequestIdRegExp).optional().describe('Optional client-generated id; repeating it never runs the same request twice (streaming endpoint).'),
   "message": zod.string().min(1).max(sendAssistantMessageBodyMessageMax),
   "history": zod.array(zod.object({
   "role": zod.enum(['user', 'assistant']),
@@ -80,6 +82,127 @@ export const rejectAssistantActionResponseApprovalIdRegExp = new RegExp('^[0-9a-
 export const RejectAssistantActionResponse = zod.object({
   "approvalId": zod.string().regex(rejectAssistantActionResponseApprovalIdRegExp),
   "status": zod.enum(['rejected'])
+})
+
+
+/**
+ * @summary Recent agent tasks of a conversation, including any pending approval
+ */
+export const listConversationRunsQueryConversationIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+
+
+export const ListConversationRunsQueryParams = zod.object({
+  "conversationId": zod.coerce.string().regex(listConversationRunsQueryConversationIdRegExp)
+})
+
+export const listConversationRunsResponseIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+export const listConversationRunsResponsePendingApprovalIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+
+
+export const ListConversationRunsResponseItem = zod.object({
+  "id": zod.string().regex(listConversationRunsResponseIdRegExp),
+  "conversationId": zod.string().nullable(),
+  "status": zod.enum(['running', 'awaiting_approval', 'completed', 'failed', 'cancelled']),
+  "steps": zod.array(zod.object({
+  "id": zod.string(),
+  "toolName": zod.string(),
+  "status": zod.enum(['running', 'completed', 'failed', 'awaiting_approval', 'skipped']),
+  "errorCode": zod.string().optional(),
+  "startedAt": zod.coerce.date(),
+  "finishedAt": zod.coerce.date().optional()
+})),
+  "reply": zod.string().nullable(),
+  "error": zod.string().nullable(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date(),
+  "pendingApproval": zod.object({
+  "id": zod.string().regex(listConversationRunsResponsePendingApprovalIdRegExp),
+  "toolName": zod.string(),
+  "title": zod.string(),
+  "summary": zod.string(),
+  "expiresAt": zod.coerce.date()
+}).optional()
+})
+export const ListConversationRunsResponse = zod.array(ListConversationRunsResponseItem)
+
+
+/**
+ * @summary One agent task with its steps
+ */
+export const getRunPathIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+
+
+export const GetRunParams = zod.object({
+  "id": zod.coerce.string().regex(getRunPathIdRegExp)
+})
+
+export const getRunResponseIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+export const getRunResponsePendingApprovalIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+
+
+export const GetRunResponse = zod.object({
+  "id": zod.string().regex(getRunResponseIdRegExp),
+  "conversationId": zod.string().nullable(),
+  "status": zod.enum(['running', 'awaiting_approval', 'completed', 'failed', 'cancelled']),
+  "steps": zod.array(zod.object({
+  "id": zod.string(),
+  "toolName": zod.string(),
+  "status": zod.enum(['running', 'completed', 'failed', 'awaiting_approval', 'skipped']),
+  "errorCode": zod.string().optional(),
+  "startedAt": zod.coerce.date(),
+  "finishedAt": zod.coerce.date().optional()
+})),
+  "reply": zod.string().nullable(),
+  "error": zod.string().nullable(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date(),
+  "pendingApproval": zod.object({
+  "id": zod.string().regex(getRunResponsePendingApprovalIdRegExp),
+  "toolName": zod.string(),
+  "title": zod.string(),
+  "summary": zod.string(),
+  "expiresAt": zod.coerce.date()
+}).optional()
+})
+
+
+/**
+ * @summary Stop a running or approval-waiting agent task
+ */
+export const cancelRunPathIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+
+
+export const CancelRunParams = zod.object({
+  "id": zod.coerce.string().regex(cancelRunPathIdRegExp)
+})
+
+export const cancelRunResponseIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+export const cancelRunResponsePendingApprovalIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+
+
+export const CancelRunResponse = zod.object({
+  "id": zod.string().regex(cancelRunResponseIdRegExp),
+  "conversationId": zod.string().nullable(),
+  "status": zod.enum(['running', 'awaiting_approval', 'completed', 'failed', 'cancelled']),
+  "steps": zod.array(zod.object({
+  "id": zod.string(),
+  "toolName": zod.string(),
+  "status": zod.enum(['running', 'completed', 'failed', 'awaiting_approval', 'skipped']),
+  "errorCode": zod.string().optional(),
+  "startedAt": zod.coerce.date(),
+  "finishedAt": zod.coerce.date().optional()
+})),
+  "reply": zod.string().nullable(),
+  "error": zod.string().nullable(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date(),
+  "pendingApproval": zod.object({
+  "id": zod.string().regex(cancelRunResponsePendingApprovalIdRegExp),
+  "toolName": zod.string(),
+  "title": zod.string(),
+  "summary": zod.string(),
+  "expiresAt": zod.coerce.date()
+}).optional()
 })
 
 

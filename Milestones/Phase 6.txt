@@ -1,0 +1,123 @@
+# PHASE 6 - RELIABLE PERSONAL AI AGENT
+## Status: COMPLETE — VERIFIED 2026-11-05 (milestones M1–M4 approved and delivered)
+## Prerequisites: Phase 5 COMPLETE ✅
+
+---
+
+## OBJECTIVE
+Turn JARVIS from a chatbot with tools into a dependable agent: multi-step tasks that
+recover from tool failures, approvals mid-task, tracked and cancellable tasks, live
+progress, and memory that stays clean and owned.
+
+## SCOPE (approved after a read-only audit)
+- M1 Agent loop reliability and security (P0/P1)
+- M2 Memory: ownership, duplicates, safe forget, ranking (P1)
+- M3 Task runs and streaming on the server (P1)
+- M4 Frontend: live text and steps, Stop, approval countdown/restore (P1)
+
+Deferred (need separate approval): server-built chat history, real sign-in for
+production builds, zod-derived tool schemas, vector memory (not needed at personal
+scale), Email/Calendar/Drive/Notion/Telegram/Windows integrations.
+
+---
+
+## M1 — AGENT LOOP (services/ai/assistant-service.ts)
+Root causes fixed (all reproduced first by tests that failed on the old code):
+- A tool error ended the whole request (502). Now the error goes back to the model as
+  a tool result so it can explain or try another way. Unknown tools and malformed
+  arguments are treated the same way. Permission denial and cancellation stay hard stops.
+- After an approval the model got one call and failed if it needed another tool.
+  Approval continuation now resumes the full loop (more tools, or another approval).
+- A model turn with several tool calls where one needed approval left the later calls
+  without results (invalid for OpenAI-format providers). Remaining calls are stored with
+  the approval and processed after it. Old stored continuations still work.
+- Loop protection: 6 tool rounds, 12 tool calls, 3 recoverable failures per request;
+  repeating an identical successful call is refused; when the budget is spent the model
+  is asked (tool_choice "none") to answer with what it has and say what is incomplete.
+- Tool results over 16,000 characters are truncated before reaching the model;
+  file_ops refuses to read files over 1 MB and no longer reports OS error text (which
+  contained absolute paths).
+- Approval routes no longer return internal error text (database queries could leak);
+  a failure after the claim marks the approval "failed" instead of leaving it
+  "executing"; provider errors keep their real status; malformed ids get 400.
+
+## M2 — MEMORY (services/memory, routes/memory.ts, tools/memory-tools.ts)
+- Memories belong to the authenticated client. The local app and local dev key keep
+  the original "default-user" memories, so nothing saved earlier was lost.
+- Saving the same content again (case, spacing, end punctuation ignored) updates the
+  existing memory instead of adding a duplicate; POST /api/memory returns 200 for that.
+- "Forget X" deletes only when exactly one memory matches every significant word;
+  otherwise the tool returns candidates with ids and Jarvis asks which one.
+- Ranking matches whole words and word prefixes (no more "go" matching "Google"),
+  then importance and recency. Malayalam words are matched. No vector database.
+
+## M3 — TASK RUNS AND STREAMING (services/runs, routes/runs.ts, routes/assistant.ts)
+- New table jarvis_agent_runs (lib/db/src/schema/runs.ts; SQL record in
+  lib/db/drizzle/0003_create_jarvis_agent_runs.sql; applied with drizzle-kit push).
+  Status: running, awaiting_approval, completed, failed, cancelled. Steps hold only the
+  tool name, status and error code — never tool arguments or results.
+- POST /api/chat/stream (Server-Sent Events): run, delta, reset, step, approval, done,
+  cancelled, error. POST /api/chat is unchanged.
+- clientRequestId (optional, unique per owner): a repeated request replays the stored
+  reply or is refused (409); the work never runs twice.
+- GET /api/runs/:id, GET /api/runs?conversationId= (includes a pending approval so the
+  card survives a refresh), POST /api/runs/:id/cancel (aborts the running work; for a
+  task waiting on approval, cancels the approval too).
+- Approvals resume the same run; rejecting settles it as cancelled; an expired
+  approval settles it as failed. Runs left "running" by a previous server process are
+  marked failed ("interrupted") at startup.
+- OpenRouter streaming (stream: true) with tool-call fragments joined by index; a
+  stream that already sent text is never retried (no duplicated text).
+- The 20/minute chat rate limit (strictRateLimiter) existed but was never applied; it
+  now covers /api/chat and /api/chat/stream.
+- lib/db raises Node's per-address connect timeout to 2.5 s; Neon handshakes on this
+  link take longer than the 250 ms default (drizzle-kit needs
+  --network-family-autoselection-attempt-timeout=2500 for the same reason).
+
+## M4 — FRONTEND (artifacts/jarvis-assistant/src/App.tsx, src/lib/agent-stream.ts)
+- Replies stream into the chat as they are written; tool steps show live
+  ("Calculator · done", "File · waiting for approval").
+- While a task runs the send button becomes Stop (cancels on the server).
+- Approval card: countdown, expired state with Dismiss, live steps while the approved
+  action runs, second approval in a chain, restored after a page refresh.
+- Clear error banner with Retry; history excludes the welcome text.
+- Removed the dev-only "Test approval flow" button: its route no longer exists.
+
+---
+
+## VERIFICATION (2026-11-05)
+- API tests: 100/100 (`pnpm --filter @workspace/api-server run test`), up from 59.
+  New: services/ai/assistant-service.test.ts, routes/approval-routes.test.ts,
+  routes/chat-stream.test.ts, services/memory/memory-behaviour.test.ts, plus
+  additions to file-ops tests.
+- Frontend tests: 5/5 (`pnpm --filter @workspace/jarvis-assistant run test`).
+- `pnpm run typecheck`: PASS. API and web builds: PASS.
+- Live, real OpenRouter + Neon, in the browser:
+  - multi-step calculator chain; division by zero explained instead of 502
+  - streamed text with live steps; reply persisted across refresh
+  - Stop mid-stream: ended ~0.75 s after the click, nothing saved
+  - write-then-read file task: approval, refresh (card restored with countdown),
+    approve, second approval, approve, correct reply; approvals stored "executed"
+  - reject: nothing deleted, run settled as cancelled
+  - duplicate memory not stored; unclear "forget" asked which one
+  - cancel via API stopped generation within ~300 ms; resend with the same
+    clientRequestId refused (409)
+
+## SECURITY NOTES
+- Tool arguments and results never appear in run steps, SSE step events or logs.
+- No new dependencies. No .env changes. Existing auth, CORS and approval origin
+  checks unchanged; chat rate limit now actually enforced.
+
+## KNOWN LIMITATIONS
+- Refreshing the page while a reply is streaming cancels that task (by design: the
+  connection is the task's owner). Waiting approvals do survive a refresh.
+- Steps of an approved action are shown by polling once a second, not streamed.
+- Duplicate-memory detection is exact after normalisation; paraphrases are not merged.
+- Approvals are not tied to the client that created them (they require the local
+  app origin and an unguessable id).
+- The first streamed text still waits for the model to think (3–9 s observed on the
+  free Nemotron model); streaming shortens everything after that.
+
+## RECOMMENDED NEXT PHASE
+Real sign-in for production builds, server-built chat history (the server already
+stores messages), then one external integration chosen and approved explicitly.

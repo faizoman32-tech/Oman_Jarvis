@@ -28,10 +28,12 @@ import type {
   CreateMemoryInput,
   ErrorResponse,
   HealthStatus,
+  ListConversationRunsParams,
   ListMemoriesParams,
   MemoryClearResponse,
   MemoryListResponse,
   MemoryResponse,
+  RunResponse,
   UpdateMemoryInput
 } from './api.schemas';
 
@@ -352,6 +354,238 @@ export const useRejectAssistantAction = <TError = ErrorType<ErrorResponse>,
         TContext
       > => {
       return useMutation(getRejectAssistantActionMutationOptions(options));
+    }
+
+export const getListConversationRunsUrl = (params: ListConversationRunsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/runs?${stringifiedParams}` : `/api/runs`
+}
+
+/**
+ * @summary Recent agent tasks of a conversation, including any pending approval
+ */
+export const listConversationRuns = async (params: ListConversationRunsParams, options?: Parameters<typeof customFetch>[1]): Promise<RunResponse[]> => {
+
+  return customFetch<RunResponse[]>(getListConversationRunsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListConversationRunsQueryKey = (params?: ListConversationRunsParams,) => {
+    return [
+    `/api/runs`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListConversationRunsQueryOptions = <TData = Awaited<ReturnType<typeof listConversationRuns>>, TError = ErrorType<ErrorResponse>>(params: ListConversationRunsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listConversationRuns>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListConversationRunsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listConversationRuns>>> = ({ signal }) => listConversationRuns(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listConversationRuns>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListConversationRunsQueryResult = NonNullable<Awaited<ReturnType<typeof listConversationRuns>>>
+export type ListConversationRunsQueryError = ErrorType<ErrorResponse>
+
+
+/**
+ * @summary Recent agent tasks of a conversation, including any pending approval
+ */
+
+export function useListConversationRuns<TData = Awaited<ReturnType<typeof listConversationRuns>>, TError = ErrorType<ErrorResponse>>(
+ params: ListConversationRunsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listConversationRuns>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListConversationRunsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetRunUrl = (id: string,) => {
+
+
+
+
+  return `/api/runs/${id}`
+}
+
+/**
+ * @summary One agent task with its steps
+ */
+export const getRun = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<RunResponse> => {
+
+  return customFetch<RunResponse>(getGetRunUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetRunQueryKey = (id: string,) => {
+    return [
+    `/api/runs/${id}`
+    ] as const;
+    }
+
+
+export const getGetRunQueryOptions = <TData = Awaited<ReturnType<typeof getRun>>, TError = ErrorType<ErrorResponse>>(id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getRun>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetRunQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getRun>>> = ({ signal }) => getRun(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRun>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetRunQueryResult = NonNullable<Awaited<ReturnType<typeof getRun>>>
+export type GetRunQueryError = ErrorType<ErrorResponse>
+
+
+/**
+ * @summary One agent task with its steps
+ */
+
+export function useGetRun<TData = Awaited<ReturnType<typeof getRun>>, TError = ErrorType<ErrorResponse>>(
+ id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getRun>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetRunQueryOptions(id,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCancelRunUrl = (id: string,) => {
+
+
+
+
+  return `/api/runs/${id}/cancel`
+}
+
+/**
+ * @summary Stop a running or approval-waiting agent task
+ */
+export const cancelRun = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<RunResponse> => {
+
+  return customFetch<RunResponse>(getCancelRunUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCancelRunMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelRun>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof cancelRun>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['cancelRun'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof cancelRun>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  cancelRun(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CancelRunMutationResult = NonNullable<Awaited<ReturnType<typeof cancelRun>>>
+
+    export type CancelRunMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary Stop a running or approval-waiting agent task
+ */
+export const useCancelRun = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelRun>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof cancelRun>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getCancelRunMutationOptions(options));
     }
 
 export const getListMemoriesUrl = (params?: ListMemoriesParams,) => {

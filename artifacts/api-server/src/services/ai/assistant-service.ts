@@ -7,11 +7,12 @@ import {
 import type { ActivityLogger } from "../audit/activity";
 import type { IntegrationRegistry } from "../integrations";
 import type { PersistentMemoryStore } from "../memory";
-import type { ApprovalService } from "../approvals";
+import { canonicalJson, type ApprovalService } from "../approvals";
 import {
-  ToolConfirmationRequiredError,
-  ToolExecutionError,
+  type ToolExecutionContext,
+  type ToolExecutionResult,
   type ToolRegistry,
+  type ToolTrace,
 } from "../tools";
 import { randomUUID } from "node:crypto";
 
@@ -26,9 +27,22 @@ const SYSTEM_PROMPT = [
   "When the user explicitly asks you to forget or remove something, use forget_memory and delete only the requested matching memory.",
   "Never store or repeat passwords, API keys, access tokens, refresh tokens, or other credentials.",
   "Only use tools that are explicitly provided. Never claim a tool action succeeded unless its result confirms success.",
+  "For multi-step requests, work through the steps in order and use each tool result before deciding the next step. Do not repeat a tool call that already succeeded.",
+  "If a tool returns an error, either try a different valid approach or explain the failure plainly. Do not retry the same failing call.",
+  "At the end, state clearly which steps were completed and which were not.",
 ].join(" ");
 
-const MAX_TOOL_ROUNDS = 3;
+/** Model turns that may request tools within one request (including after approvals). */
+export const MAX_TOOL_ROUNDS = 6;
+/** Individual tool calls allowed within one request. */
+export const MAX_TOOL_CALLS = 12;
+/** Recoverable tool failures tolerated before the request stops. */
+export const MAX_TOOL_FAILURES = 3;
+/** Largest serialized tool result passed back to the model. */
+export const MAX_TOOL_RESULT_CHARS = 16_000;
+
+const BUDGET_SPENT_INSTRUCTION =
+  "The tool budget for this request is used up. Do not call any more tools. Answer now using the results you already have, and say clearly which parts of the request were not completed.";
 
 export class AssistantServiceError extends Error {
   readonly status: number;
@@ -54,6 +68,15 @@ export class AssistantApprovalRequiredError extends Error {
   }
 }
 
+export type AgentStepStatus = "running" | "completed" | "failed" | "awaiting_approval" | "skipped";
+
+/** Progress reported while a request runs. Tool arguments and results are never included. */
+export type AgentEvent =
+  | { type: "delta"; text: string }
+  /** Text streamed so far was a preamble to tool calls, not the answer: discard it. */
+  | { type: "reset" }
+  | { type: "step"; step: { id: string; toolName: string; status: AgentStepStatus; errorCode?: string } };
+
 export type AssistantServiceInput = {
   message: string;
   history: ConversationHistoryItem[];
@@ -64,7 +87,291 @@ export type AssistantServiceInput = {
   approvals: ApprovalService;
   signal?: AbortSignal;
   provider: AIProvider;
+  /** Receives progress events; when set, model text is streamed. */
+  onEvent?: (event: AgentEvent) => void;
+  /** Stored with any approval so the same run resumes after it. */
+  runId?: string;
 };
+
+/** Budget and loop-protection state carried across rounds and across approvals. */
+type LoopCounters = {
+  rounds: number;
+  calls: number;
+  failures: number;
+  /** Canonical keys of calls that already succeeded in this request. */
+  completedCalls: string[];
+};
+
+type LoopState = {
+  runId?: string;
+  messages: AssistantProviderMessage[];
+  tools: ProviderToolDefinition[];
+  counters: LoopCounters;
+  toolsUsed: string[];
+};
+
+type LoopDeps = {
+  provider: AIProvider;
+  toolRegistry: ToolRegistry;
+  memory: PersistentMemoryStore;
+  activity: ActivityLogger;
+  approvals: ApprovalService;
+  signal?: AbortSignal;
+  onEvent?: (event: AgentEvent) => void;
+};
+
+function emit(deps: LoopDeps, event: AgentEvent): void {
+  try {
+    deps.onEvent?.(event);
+  } catch {
+    // Progress reporting must never change what the agent does.
+  }
+}
+
+function emitStep(
+  deps: LoopDeps,
+  call: ProviderToolCall,
+  status: AgentStepStatus,
+  errorCode?: string,
+): void {
+  emit(deps, { type: "step", step: { id: call.id, toolName: call.function.name, status, ...(errorCode ? { errorCode } : {}) } });
+}
+
+/** What an approval stores so the request can resume exactly where it paused. */
+type StoredContinuation = {
+  version: 2;
+  runId?: string;
+  messages: AssistantProviderMessage[];
+  tools: ProviderToolDefinition[];
+  toolCall: ProviderToolCall;
+  remainingCalls: ProviderToolCall[];
+  counters: LoopCounters;
+};
+
+function callKey(name: string, input: unknown): string {
+  return `${name}:${canonicalJson(input)}`;
+}
+
+function traceRecorder(activity: ActivityLogger): (trace: ToolTrace) => void {
+  return (trace) => {
+    activity.record(trace.event, {
+      toolName: trace.tool, permission: trace.permission,
+      permissionDecision: trace.permissionDecision,
+      traceId: trace.traceId, durationMs: trace.durationMs, errorCode: trace.errorCode,
+    });
+  };
+}
+
+function serializeToolResult(result: unknown, activity: ActivityLogger, toolName: string): string {
+  const serialized = JSON.stringify(result);
+  if (serialized.length <= MAX_TOOL_RESULT_CHARS) return serialized;
+  activity.record("tool_result_truncated", { toolName });
+  return JSON.stringify({
+    ok: true,
+    tool: toolName,
+    truncated: true,
+    note: `The result was ${serialized.length} characters and was cut to the first ${MAX_TOOL_RESULT_CHARS}. Ask for a narrower result if more is needed.`,
+    partial: serialized.slice(0, MAX_TOOL_RESULT_CHARS),
+  });
+}
+
+function pushToolMessage(state: LoopState, call: ProviderToolCall, content: string): void {
+  state.messages.push({ role: "tool", name: call.function.name, tool_call_id: call.id, content });
+}
+
+/**
+ * Records a failure the model can react to. Stops the request when failures keep
+ * happening, so a confused model cannot loop on broken calls.
+ */
+function pushRecoverableFailure(
+  deps: LoopDeps,
+  state: LoopState,
+  call: ProviderToolCall,
+  code: string,
+  message: string,
+  stepStatus: AgentStepStatus = "failed",
+): void {
+  emitStep(deps, call, stepStatus, code);
+  state.counters.failures += 1;
+  deps.activity.record("tool_failed_recoverable", { toolName: call.function.name, errorCode: code });
+  if (state.counters.failures > MAX_TOOL_FAILURES) {
+    throw new AssistantServiceError("tool_execution", 502, message);
+  }
+  pushToolMessage(state, call, JSON.stringify({ ok: false, tool: call.function.name, error: { code, message } }));
+}
+
+/** Handles the outcome of a tool that actually ran. Returns true when it succeeded. */
+function applyExecutionResult(
+  deps: LoopDeps,
+  state: LoopState,
+  call: ProviderToolCall,
+  key: string,
+  result: ToolExecutionResult,
+): boolean {
+  if (result.ok) {
+    emitStep(deps, call, "completed");
+    pushToolMessage(state, call, serializeToolResult(result, deps.activity, call.function.name));
+    state.counters.completedCalls.push(key);
+    state.toolsUsed.push(call.function.name);
+    deps.activity.record("tool_completed", { toolName: call.function.name });
+    return true;
+  }
+  if (result.error.code === "approval_required" || result.error.code === "permission_denied" || result.error.code === "tool_cancelled") {
+    emitStep(deps, call, "failed", result.error.code);
+  }
+  if (result.error.code === "approval_required") {
+    throw new AssistantServiceError("tool_confirmation", 409, "This action needs your confirmation before it can run.");
+  }
+  if (result.error.code === "permission_denied") {
+    throw new AssistantServiceError("tool_execution", 502, result.error.message);
+  }
+  if (result.error.code === "tool_cancelled") {
+    throw new AssistantServiceError("tool_execution", 502, result.error.message);
+  }
+  pushRecoverableFailure(deps, state, call, result.error.code, result.error.message);
+  return false;
+}
+
+/**
+ * Runs the tool calls of one model turn in order. Every call receives a tool result
+ * message, except when a call needs approval: then the request pauses and the
+ * remaining calls are stored with the approval and processed after it.
+ */
+async function processToolCalls(
+  deps: LoopDeps,
+  state: LoopState,
+  calls: ProviderToolCall[],
+): Promise<void> {
+  for (let index = 0; index < calls.length; index += 1) {
+    const call = calls[index]!;
+    const toolName = call.function.name;
+    deps.activity.record("tool_requested", { toolName });
+
+    if (state.counters.calls >= MAX_TOOL_CALLS) {
+      deps.activity.record("tool_budget_reached", { toolName });
+      emitStep(deps, call, "skipped", "tool_budget_reached");
+      pushToolMessage(state, call, JSON.stringify({
+        ok: false, tool: toolName,
+        error: { code: "tool_budget_reached", message: "Not run: the tool budget for this request is used up." },
+      }));
+      continue;
+    }
+    state.counters.calls += 1;
+
+    let rawInput: unknown;
+    try {
+      rawInput = JSON.parse(call.function.arguments || "{}");
+    } catch {
+      pushRecoverableFailure(deps, state, call, "invalid_arguments", "Jarvis selected invalid tool input.");
+      continue;
+    }
+
+    const executionContext: ToolExecutionContext = {
+      memory: deps.memory,
+      signal: deps.signal,
+      onTrace: traceRecorder(deps.activity),
+    };
+    const resolved = deps.toolRegistry.resolveAction(toolName, rawInput, executionContext);
+    if (!resolved.ok) {
+      pushRecoverableFailure(deps, state, call, resolved.code, resolved.message);
+      continue;
+    }
+
+    const key = callKey(toolName, resolved.action.input);
+    if (state.counters.completedCalls.includes(key)) {
+      deps.activity.record("tool_duplicate_skipped", { toolName });
+      pushRecoverableFailure(
+        deps, state, call, "duplicate_call",
+        "This exact call already succeeded earlier in this request. Use that earlier result instead of calling it again.",
+        "skipped",
+      );
+      continue;
+    }
+
+    if (resolved.action.permissionDecision === "deny") {
+      emitStep(deps, call, "failed", "permission_denied");
+      throw new AssistantServiceError("tool_execution", 502, "Jarvis is not authorized to run this tool.");
+    }
+
+    if (resolved.action.permissionDecision === "confirmation_required") {
+      const traceId = randomUUID();
+      const continuation: StoredContinuation = {
+        version: 2,
+        ...(state.runId ? { runId: state.runId } : {}),
+        messages: state.messages,
+        tools: state.tools,
+        toolCall: call,
+        remainingCalls: calls.slice(index + 1),
+        counters: state.counters,
+      };
+      const approval = await deps.approvals.create({
+        traceId, toolName, permission: resolved.action.tool.permission,
+        validatedInput: resolved.action.input,
+        preview: resolved.action.preview!,
+        continuation,
+      });
+      deps.activity.record("approval_created", { toolName, traceId });
+      emitStep(deps, call, "awaiting_approval");
+      throw new AssistantApprovalRequiredError(approval);
+    }
+
+    emitStep(deps, call, "running");
+    const result = await deps.toolRegistry.execute(toolName, rawInput, executionContext);
+    applyExecutionResult(deps, state, call, key, result);
+  }
+}
+
+/** Asks the model for its next step until it answers, within the request's budgets. */
+async function runAgentLoop(deps: LoopDeps, state: LoopState): Promise<string> {
+  let budgetSpent = false;
+  for (;;) {
+    // A cancelled request must not start another model turn.
+    deps.signal?.throwIfAborted();
+    if (!budgetSpent && (state.counters.rounds >= MAX_TOOL_ROUNDS || state.counters.calls >= MAX_TOOL_CALLS)) {
+      budgetSpent = true;
+      deps.activity.record("tool_budget_reached");
+      state.messages.push({ role: "system", content: BUDGET_SPENT_INSTRUCTION });
+    }
+
+    let streamed = false;
+    const options = {
+      ...(budgetSpent ? { toolChoice: "none" as const } : {}),
+      ...(deps.onEvent
+        ? {
+            onDelta: (text: string) => {
+              streamed = true;
+              emit(deps, { type: "delta", text });
+            },
+          }
+        : {}),
+    };
+    const completion = await deps.provider.complete(
+      state.messages,
+      state.tools,
+      deps.signal,
+      Object.keys(options).length > 0 ? options : undefined,
+    );
+
+    if (completion.toolCalls.length === 0 || budgetSpent) {
+      if (!completion.content) {
+        throw budgetSpent
+          ? new AssistantServiceError("tool_limit", 502, "Jarvis reached its safe tool-use limit. Please try again.")
+          : new AssistantServiceError("tool_execution", 502, "Jarvis received no final response from the AI provider.");
+      }
+      deps.activity.record("assistant_completed");
+      return completion.content;
+    }
+
+    if (streamed) emit(deps, { type: "reset" });
+    state.counters.rounds += 1;
+    state.messages.push({
+      role: "assistant",
+      content: completion.content,
+      tool_calls: completion.toolCalls,
+    });
+    await processToolCalls(deps, state, completion.toolCalls);
+  }
+}
 
 export async function runAssistant(
   input: AssistantServiceInput,
@@ -87,9 +394,6 @@ export async function runAssistant(
     input.history,
     input.message,
   );
-  const tools = input.toolRegistry.getProviderDefinitions();
-  const toolsUsed: string[] = [];
-  let toolRounds = 0;
 
   if (memoryContext.length > 0) {
     messages.splice(1, 0, {
@@ -107,171 +411,125 @@ export async function runAssistant(
 
   input.activity.record("assistant_request");
 
-  while (toolRounds <= MAX_TOOL_ROUNDS) {
-    const completion = await input.provider.complete(
-      messages,
-      tools,
-      input.signal,
-    );
-
-    if (completion.toolCalls.length === 0) {
-      if (!completion.content) {
-        throw new AssistantServiceError(
-          "tool_execution",
-          502,
-          "Jarvis received no final response from the AI provider.",
-        );
-      }
-
-      input.activity.record("assistant_completed");
-      return { reply: completion.content, toolsUsed };
-    }
-
-    toolRounds += 1;
-    if (toolRounds > MAX_TOOL_ROUNDS) {
-      throw new AssistantServiceError(
-        "tool_limit",
-        502,
-        "Jarvis reached its safe tool-use limit. Please try again.",
-      );
-    }
-
-    messages.push({
-      role: "assistant",
-      content: completion.content,
-      tool_calls: completion.toolCalls,
-    });
-
-    for (const toolCall of completion.toolCalls) {
-      const toolName = toolCall.function.name;
-      input.activity.record("tool_requested", { toolName });
-
-      let rawInput: unknown;
-      try {
-        rawInput = JSON.parse(toolCall.function.arguments || "{}");
-      } catch {
-        throw new AssistantServiceError(
-          "tool_execution",
-          502,
-          "Jarvis selected invalid tool input.",
-        );
-      }
-
-      try {
-        const executionContext = {
-          memory: input.memory,
-          signal: input.signal,
-          onTrace: (trace: import("../tools").ToolTrace) => {
-            input.activity.record(trace.event, {
-              toolName: trace.tool, permission: trace.permission,
-              permissionDecision: trace.permissionDecision,
-              traceId: trace.traceId, durationMs: trace.durationMs, errorCode: trace.errorCode,
-            });
-          },
-        };
-        const resolved = input.toolRegistry.resolveAction(toolName, rawInput, executionContext);
-        if (!resolved.ok) throw new ToolExecutionError(resolved.message);
-        if (resolved.action.permissionDecision === "confirmation_required") {
-          const traceId = randomUUID();
-          const approval = await input.approvals.create({
-            traceId, toolName, permission: resolved.action.tool.permission,
-            validatedInput: resolved.action.input,
-            preview: resolved.action.preview!,
-            continuation: { messages, toolCall, tools },
-          });
-          input.activity.record("approval_created", { toolName, traceId });
-          throw new AssistantApprovalRequiredError(approval);
-        }
-        if (resolved.action.permissionDecision === "deny") {
-          throw new ToolExecutionError("Jarvis is not authorized to run this tool.");
-        }
-        const result = await input.toolRegistry.execute(toolName, rawInput, {
-          ...executionContext,
-        });
-        if (!result.ok) {
-          if (result.error.code === "approval_required") {
-            throw new ToolConfirmationRequiredError();
-          }
-          throw new ToolExecutionError(result.error.message);
-        }
-        const serializedResult = JSON.stringify(result);
-        messages.push({
-          role: "tool",
-          name: toolName,
-          tool_call_id: toolCall.id,
-          content: serializedResult,
-        });
-        toolsUsed.push(toolName);
-        input.activity.record("tool_completed", { toolName });
-      } catch (error) {
-        if (error instanceof AssistantApprovalRequiredError) throw error;
-        if (error instanceof ToolConfirmationRequiredError) {
-          throw new AssistantServiceError(
-            "tool_confirmation",
-            error.status,
-            error.message,
-          );
-        }
-
-        if (error instanceof ToolExecutionError) {
-          throw new AssistantServiceError(
-            "tool_execution",
-            error.status,
-            error.message,
-          );
-        }
-
-        throw new AssistantServiceError(
-          "tool_execution",
-          502,
-          "The selected tool could not complete.",
-        );
-      }
-    }
-  }
-
-  throw new AssistantServiceError(
-    "tool_limit",
-    502,
-    "Jarvis reached its safe tool-use limit. Please try again.",
+  const state: LoopState = {
+    ...(input.runId ? { runId: input.runId } : {}),
+    messages,
+    tools: input.toolRegistry.getProviderDefinitions(),
+    counters: { rounds: 0, calls: 0, failures: 0, completedCalls: [] },
+    toolsUsed: [],
+  };
+  const reply = await runAgentLoop(
+    {
+      provider: input.provider,
+      toolRegistry: input.toolRegistry,
+      memory: input.memory,
+      activity: input.activity,
+      approvals: input.approvals,
+      signal: input.signal,
+      onEvent: input.onEvent,
+    },
+    state,
   );
+  return { reply, toolsUsed: state.toolsUsed };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isToolCall(value: unknown): value is ProviderToolCall {
+  return isRecord(value) && typeof value.id === "string" && isRecord(value.function) &&
+    typeof value.function.name === "string" && typeof value.function.arguments === "string";
+}
+
+/** Reads a stored continuation, accepting the original format (messages, toolCall, tools). */
+function readContinuation(raw: Record<string, unknown>, toolName: string): StoredContinuation {
+  const { messages, toolCall, tools } = raw;
+  if (!Array.isArray(messages) || !Array.isArray(tools) || !isToolCall(toolCall) || toolCall.function.name !== toolName) {
+    throw new AssistantServiceError("tool_execution", 502, "Approval continuation is invalid.");
+  }
+  const remainingCalls = Array.isArray(raw.remainingCalls) ? raw.remainingCalls.filter(isToolCall) : [];
+  const counters = isRecord(raw.counters) ? raw.counters : {};
+  const count = (value: unknown, fallback: number) =>
+    typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : fallback;
+  return {
+    version: 2,
+    ...(typeof raw.runId === "string" ? { runId: raw.runId } : {}),
+    messages: messages as AssistantProviderMessage[],
+    tools: tools as ProviderToolDefinition[],
+    toolCall,
+    remainingCalls,
+    counters: {
+      rounds: count(counters.rounds, 1),
+      calls: count(counters.calls, 1),
+      failures: count(counters.failures, 0),
+      completedCalls: Array.isArray(counters.completedCalls)
+        ? counters.completedCalls.filter((key): key is string => typeof key === "string")
+        : [],
+    },
+  };
+}
+
+/** The run an approval belongs to, if it was created by a tracked run. */
+export function continuationRunId(continuation: unknown): string | undefined {
+  return isRecord(continuation) && typeof continuation.runId === "string" ? continuation.runId : undefined;
+}
+
+/**
+ * Runs an approved action and resumes the paused request: the rest of that model
+ * turn's tool calls, then further steps (which may need another approval).
+ */
 export async function continueApprovedTool(input: {
   provider: AIProvider;
   toolRegistry: ToolRegistry;
   memory: PersistentMemoryStore;
   activity: ActivityLogger;
+  approvals: ApprovalService;
   traceId: string;
   toolName: string;
   validatedInput: unknown;
   continuation: Record<string, unknown>;
-}): Promise<{ reply: string; result: unknown }> {
-  const messages = input.continuation.messages as AssistantProviderMessage[];
-  const toolCall = input.continuation.toolCall as ProviderToolCall;
-  const tools = input.continuation.tools as ProviderToolDefinition[];
-  if (!Array.isArray(messages) || !toolCall || toolCall.function?.name !== input.toolName) {
-    throw new AssistantServiceError("tool_execution", 502, "Approval continuation is invalid.");
-  }
+  signal?: AbortSignal;
+  onEvent?: (event: AgentEvent) => void;
+}): Promise<{ reply: string; result: unknown; toolSucceeded: boolean }> {
+  const continuation = readContinuation(input.continuation, input.toolName);
   const resolved = input.toolRegistry.resolveAction(input.toolName, input.validatedInput, {
     authorization: { confirmationGranted: true }, memory: input.memory,
   });
   if (!resolved.ok || resolved.action.tool.permission !== "confirmation_required" || resolved.action.permissionDecision !== "allow") {
     throw new AssistantServiceError("tool_execution", 502, "Approved action could not be revalidated.");
   }
+
+  const deps: LoopDeps = {
+    provider: input.provider,
+    toolRegistry: input.toolRegistry,
+    memory: input.memory,
+    activity: input.activity,
+    approvals: input.approvals,
+    signal: input.signal,
+    onEvent: input.onEvent,
+  };
+  const state: LoopState = {
+    ...(continuation.runId ? { runId: continuation.runId } : {}),
+    messages: continuation.messages,
+    tools: continuation.tools,
+    counters: continuation.counters,
+    toolsUsed: [],
+  };
+
+  emitStep(deps, continuation.toolCall, "running");
   const result = await input.toolRegistry.execute(input.toolName, input.validatedInput, {
-    traceId: input.traceId, authorization: { confirmationGranted: true }, memory: input.memory,
-    onTrace: (trace) => input.activity.record(trace.event, {
-      toolName: trace.tool, permission: trace.permission, permissionDecision: trace.permissionDecision,
-      traceId: trace.traceId, durationMs: trace.durationMs, errorCode: trace.errorCode,
-    }),
+    traceId: input.traceId,
+    authorization: { confirmationGranted: true },
+    memory: input.memory,
+    signal: input.signal,
+    onTrace: traceRecorder(input.activity),
   });
-  if (!result.ok) throw new AssistantServiceError("tool_execution", 502, result.error.message);
-  const completion = await input.provider.complete([...messages, {
-    role: "tool", name: input.toolName, tool_call_id: toolCall.id, content: JSON.stringify(result),
-  }], tools);
-  if (!completion.content || completion.toolCalls.length > 0) {
-    throw new AssistantServiceError("tool_execution", 502, "Jarvis did not complete the approved action.");
-  }
-  return { reply: completion.content, result };
+  const toolSucceeded = applyExecutionResult(
+    deps, state, continuation.toolCall, callKey(input.toolName, resolved.action.input), result,
+  );
+
+  await processToolCalls(deps, state, continuation.remainingCalls);
+  const reply = await runAgentLoop(deps, state);
+  return { reply, result, toolSucceeded };
 }

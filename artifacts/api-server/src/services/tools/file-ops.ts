@@ -24,6 +24,15 @@ function findWorkspaceRoot(start: string): string {
 
 export const SANDBOX_DIR = resolve(findWorkspaceRoot(__dirname), "artifacts", "jarvis-sandbox");
 
+/** Largest file the read operation will load; bigger files are refused, not truncated. */
+export const MAX_READ_BYTES = 1_000_000;
+
+// OS error messages contain absolute paths on this machine; report only the code.
+function osErrorCode(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === "string" ? code : "unknown error";
+}
+
 async function ensureSandbox(): Promise<void> {
   try {
     await stat(SANDBOX_DIR);
@@ -209,6 +218,16 @@ export const fileOpsTool: AssistantTool<FileOpsInput, FileReadResult | FileWrite
       const filePath = resolveSandboxPath(input.path);
       let content: string;
       try {
+        const info = await stat(filePath);
+        if (!info.isFile()) {
+          throw new ToolHandlerError("execution_failed", `Not a file: ${input.path}`);
+        }
+        if (info.size > MAX_READ_BYTES) {
+          throw new ToolHandlerError(
+            "execution_failed",
+            `File is too large to read (${info.size} bytes; the limit is ${MAX_READ_BYTES} bytes).`,
+          );
+        }
         if (input.encoding === "base64" || input.encoding === "hex") {
           const buffer = await readFile(filePath);
           content = input.encoding === "base64" ? buffer.toString("base64") : buffer.toString("hex");
@@ -218,10 +237,11 @@ export const fileOpsTool: AssistantTool<FileOpsInput, FileReadResult | FileWrite
         const stats = await stat(filePath);
         return { path: input.path, content, size: stats.size };
       } catch (error) {
+        if (error instanceof ToolHandlerError) throw error;
         if ((error as NodeJS.ErrnoException).code === "ENOENT") {
           throw new ToolHandlerError("execution_failed", `File not found: ${input.path}`);
         }
-        throw new ToolHandlerError("execution_failed", `Failed to read file: ${(error as Error).message}`);
+        throw new ToolHandlerError("execution_failed", `Failed to read file (${osErrorCode(error)}).`);
       }
     }
 
@@ -281,7 +301,7 @@ export const fileOpsTool: AssistantTool<FileOpsInput, FileReadResult | FileWrite
         if ((error as NodeJS.ErrnoException).code === "ENOENT") {
           throw new ToolHandlerError("execution_failed", `Directory not found: ${input.path ?? "."}`);
         }
-        throw new ToolHandlerError("execution_failed", `Failed to list directory: ${(error as Error).message}`);
+        throw new ToolHandlerError("execution_failed", `Failed to list directory (${osErrorCode(error)}).`);
       }
     }
 
@@ -302,7 +322,7 @@ export const fileOpsTool: AssistantTool<FileOpsInput, FileReadResult | FileWrite
           await rmdir(filePath);
           return { path: input.path, deleted: true };
         } catch (error) {
-          throw new ToolHandlerError("execution_failed", `Failed to delete: ${(error as Error).message}`);
+          throw new ToolHandlerError("execution_failed", `Failed to delete (${osErrorCode(error)}).`);
         }
       }
     }

@@ -33,6 +33,11 @@ export interface AssistantChatInput {
      */
   conversationId?: string;
   /**
+     * Optional client-generated id; repeating it never runs the same request twice (streaming endpoint).
+     * @pattern ^[A-Za-z0-9_-]{8,100}$
+     */
+  clientRequestId?: string;
+  /**
      * @minLength 1
      * @maxLength 4000
      */
@@ -142,9 +147,69 @@ export interface MemoryClearResponse {
   deletedCount: number;
 }
 
+export type RunStepStatus = typeof RunStepStatus[keyof typeof RunStepStatus];
+
+
+export const RunStepStatus = {
+  running: 'running',
+  completed: 'completed',
+  failed: 'failed',
+  awaiting_approval: 'awaiting_approval',
+  skipped: 'skipped',
+} as const;
+
+export interface RunStep {
+  id: string;
+  toolName: string;
+  status: RunStepStatus;
+  errorCode?: string;
+  startedAt: string;
+  finishedAt?: string;
+}
+
+export interface PendingApproval {
+  /** @pattern ^[0-9a-fA-F-]{36}$ */
+  id: string;
+  toolName: string;
+  title: string;
+  summary: string;
+  expiresAt: string;
+}
+
+export type RunResponseStatus = typeof RunResponseStatus[keyof typeof RunResponseStatus];
+
+
+export const RunResponseStatus = {
+  running: 'running',
+  awaiting_approval: 'awaiting_approval',
+  completed: 'completed',
+  failed: 'failed',
+  cancelled: 'cancelled',
+} as const;
+
+export interface RunResponse {
+  /** @pattern ^[0-9a-fA-F-]{36}$ */
+  id: string;
+  conversationId: string | null;
+  status: RunResponseStatus;
+  steps: RunStep[];
+  reply: string | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+  pendingApproval?: PendingApproval;
+}
+
 export interface ErrorResponse {
   error: string;
 }
+
+export type ListConversationRunsParams = {
+/**
+ * @pattern ^[0-9a-fA-F-]{36}$
+ */
+conversationId: string;
+};
 
 export type ListMemoriesParams = {
 /**

@@ -6,7 +6,6 @@ import {
   useCreateMemory,
   useDeleteMemory,
   useListMemories,
-  useSendAssistantMessage,
   rejectAssistantAction,
   useUpdateMemory,
   type MemoryResponse,
@@ -27,6 +26,7 @@ import {
   Save,
   Search,
   Sparkles,
+  Square,
   Trash2,
   Volume2,
   VolumeX,
@@ -35,6 +35,14 @@ import {
 } from 'lucide-react';
 import { customFetch } from '../../../lib/api-client-react/src/custom-fetch';
 import { ErrorBoundary } from '@/components/error-boundary';
+import {
+  describeStep,
+  streamAgentChat,
+  timeLeft,
+  upsertStep,
+  type RunStep,
+  type StreamApproval,
+} from '@/lib/agent-stream';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import NotFound from '@/pages/not-found';
@@ -79,7 +87,8 @@ type LegacyMigrationProgress = {
 };
 
 type AssistantStatus = 'online' | 'thinking' | 'speaking' | 'error';
-type PendingApproval = { id: string; toolName: string; title: string; summary: string; expiresAt: string; conversationId?: string };
+type PendingApproval = { id: string; toolName: string; title: string; summary: string; expiresAt: string; conversationId?: string; runId?: string };
+type ConversationRun = { id: string; status: string; pendingApproval?: StreamApproval };
 
 type RecognitionResult = {
   [index: number]: {
@@ -831,7 +840,16 @@ function Home() {
   const voiceBaseDraftRef = useRef('');
   const speechRunRef = useRef(0);
   const [availableVoiceLanguages, setAvailableVoiceLanguages] = useState<Language[]>([]);
-  const sendAssistantMessage = useSendAssistantMessage();
+  // Live state of the request in progress (streamed text and tool steps).
+  const [working, setWorking] = useState(false);
+  const [streamingText, setStreamingText] = useState('');
+  const [runSteps, setRunSteps] = useState<RunStep[]>([]);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [clock, setClock] = useState(() => Date.now());
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const runIdRef = useRef<string | undefined>(undefined);
+  // Each send gets a token; only the latest send may update the live UI.
+  const sendTokenRef = useRef(0);
 
   const fetchConversations = async (): Promise<ConversationSummary[]> => {
     const response = await customFetch<ConversationSummary[]>(CONVERSATIONS_API, { method: 'GET' });
@@ -881,8 +899,22 @@ function Home() {
           }))
         : [{ ...welcomeMessage, id: `welcome-${conversationId}`, timestamp: now() }]);
       selectConversation(conversationId);
+      void restorePendingApproval(conversationId);
     } finally {
       loadingConversationRef.current = false;
+    }
+  };
+
+  // An approval waiting on the server survives a page refresh: show its card again.
+  const restorePendingApproval = async (conversationId: string): Promise<void> => {
+    try {
+      const runs = await customFetch<ConversationRun[]>(`/api/runs?conversationId=${conversationId}`, { method: 'GET' });
+      const waiting = runs.find((run) => run.pendingApproval);
+      if (waiting?.pendingApproval && activeConversationIdRef.current === conversationId) {
+        setPendingApproval({ ...waiting.pendingApproval, conversationId, runId: waiting.id });
+      }
+    } catch {
+      // Without task status the conversation still works; the card just is not restored.
     }
   };
 
@@ -1088,56 +1120,150 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
       setMessages((current) => [...current, userMessage]);
     }
     setDraft('');
-    sendAssistantMessage.mutate(
-      { data: { conversationId, message, history } },
-      {
-        onSuccess: (response) => {
-          sendingRef.current = false;
-          const assistantMessage: ChatMessage = {
-            id: `assistant-${Date.now()}`,
-            role: 'assistant',
-            content: response.reply,
-            timestamp: now(),
-          };
-          void persistMessage(conversationId, assistantMessage).catch(() => {
-            setNotice('Jarvis replied, but the reply could not be saved.');
-          });
-          if (activeConversationIdRef.current === conversationId) {
-            setMessages((current) => [...current, assistantMessage]);
+    const token = ++sendTokenRef.current;
+    const isCurrent = () => sendTokenRef.current === token && activeConversationIdRef.current === conversationId;
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
+    runIdRef.current = undefined;
+    setWorking(true);
+    setStreamingText('');
+    setRunSteps([]);
+    setChatError(null);
+
+    const outcome: {
+      reply?: string;
+      approval?: PendingApproval;
+      failure?: string;
+      cancelled?: boolean;
+    } = {};
+    try {
+      await streamAgentChat(
+        { conversationId, message, history, clientRequestId: crypto.randomUUID() },
+        controller.signal,
+        (event) => {
+          switch (event.event) {
+            case 'run':
+              if (sendTokenRef.current === token) runIdRef.current = event.data.runId;
+              break;
+            case 'delta':
+              if (isCurrent()) setStreamingText((current) => current + event.data.text);
+              break;
+            case 'reset':
+              if (isCurrent()) setStreamingText('');
+              break;
+            case 'step':
+              if (isCurrent()) setRunSteps((current) => upsertStep(current, event.data.step));
+              break;
+            case 'done':
+              outcome.reply = event.data.reply;
+              break;
+            case 'approval':
+              outcome.approval = { ...event.data.approval, conversationId, runId: event.data.runId };
+              break;
+            case 'cancelled':
+              outcome.cancelled = true;
+              break;
+            case 'error':
+              outcome.failure = event.data.error;
+              break;
           }
-          if (voiceOutput) speak(response.reply, requestLanguage);
-          else setAssistantStatus('online');
         },
-        onError: (error) => {
-          sendingRef.current = false;
-          const approval = (error as { data?: { approval?: PendingApproval } })?.data?.approval;
-          if (approval) {
-            sendAssistantMessage.reset();
-            setPendingApproval({ ...approval, conversationId });
-            setAssistantStatus('online');
-            setNotice('Jarvis needs your approval before continuing.');
-            return;
-          }
-          setAssistantStatus('error');
-          console.error('Assistant API error:', error);
-          setNotice(getAssistantErrorMessage(error));
-        },
-      },
-    );
+      );
+    } catch (error) {
+      if (controller.signal.aborted) outcome.cancelled = true;
+      else outcome.failure = error instanceof Error ? error.message : 'Jarvis could not complete that request. Please try again.';
+    }
+
+    const latest = sendTokenRef.current === token;
+    if (latest) {
+      sendingRef.current = false;
+      streamAbortRef.current = null;
+      runIdRef.current = undefined;
+      setWorking(false);
+      setStreamingText('');
+      setRunSteps([]);
+    }
+
+    if (outcome.reply) {
+      const assistantMessage: ChatMessage = {
+        id: `assistant-${Date.now()}`,
+        role: 'assistant',
+        content: outcome.reply,
+        timestamp: now(),
+      };
+      void persistMessage(conversationId, assistantMessage).catch(() => {
+        setNotice('Jarvis replied, but the reply could not be saved.');
+      });
+      if (activeConversationIdRef.current === conversationId) {
+        setMessages((current) => [...current, assistantMessage]);
+      }
+      if (latest) {
+        if (voiceOutput) speak(outcome.reply, requestLanguage);
+        else setAssistantStatus('online');
+      }
+      return;
+    }
+    if (!latest) return;
+    if (outcome.approval) {
+      setPendingApproval(outcome.approval);
+      setAssistantStatus('online');
+      setNotice('Jarvis needs your approval before continuing.');
+      return;
+    }
+    if (outcome.cancelled) {
+      setAssistantStatus('online');
+      setNotice('Stopped. Nothing more will run for that message.');
+      return;
+    }
+    setAssistantStatus('error');
+    setChatError(outcome.failure ?? 'Jarvis could not complete that request. Please try again.');
+  };
+
+  // Stops the running task on the server; falls back to dropping the connection,
+  // which the server also treats as a cancellation.
+  const stopRun = async () => {
+    const controller = streamAbortRef.current;
+    if (!controller) return;
+    setNotice('Stopping…');
+    const runId = runIdRef.current;
+    if (runId) {
+      try {
+        await customFetch(`/api/runs/${runId}/cancel`, { method: 'POST' });
+        return;
+      } catch {
+        // Fall back to closing the stream.
+      }
+    }
+    controller.abort();
   };
 
   const decideApproval = async (decision: 'approve' | 'reject') => {
     if (!pendingApproval || approvalBusy) return;
+    const approval = pendingApproval;
     setApprovalBusy(true);
+    setChatError(null);
+    let poll: number | undefined;
+    if (decision === 'approve') {
+      setAssistantStatus('thinking');
+      setRunSteps([]);
+      const runId = approval.runId;
+      if (runId) {
+        // Show the approved task's steps while it runs.
+        poll = window.setInterval(() => {
+          void customFetch<{ steps: RunStep[] }>(`/api/runs/${runId}`, { method: 'GET' })
+            .then((run) => setRunSteps(run.steps))
+            .catch(() => undefined);
+        }, 1000);
+      }
+    }
     try {
       const payload = decision === 'approve'
-        ? await approveAssistantAction(pendingApproval.id)
-        : await rejectAssistantAction(pendingApproval.id);
-      const approvedPayload = payload as { reply?: string };
-      const reply = approvedPayload.reply;
+        ? await approveAssistantAction(approval.id)
+        : await rejectAssistantAction(approval.id);
+      const reply = (payload as { reply?: string }).reply;
       if (decision === 'approve' && reply) {
         const assistantMessage: ChatMessage = { id: `assistant-${Date.now()}`, role: 'assistant', content: reply, timestamp: now() };
-        const approvalConversationId = pendingApproval.conversationId;
+        const approvalConversationId = approval.conversationId;
         if (approvalConversationId) {
           void persistMessage(approvalConversationId, assistantMessage).catch(() => {
             setNotice('Jarvis replied, but the reply could not be saved.');
@@ -1149,44 +1275,35 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
         if (voiceOutput) speak(reply, language);
       }
       setPendingApproval(null);
-      setNotice(decision === 'approve' ? 'Approved and completed.' : 'Action rejected.');
+      setNotice(decision === 'approve' ? 'Approved and completed.' : 'Action rejected. Jarvis stopped that task.');
       setAssistantStatus('online');
     } catch (error) {
-      setAssistantStatus('error');
-      setNotice(error instanceof Error ? error.message : 'Approval could not be completed.');
-    } finally { setApprovalBusy(false); }
-  };
-
-  const startDevelopmentApprovalTest = async () => {
-    if (!import.meta.env.DEV || approvalBusy || pendingApproval) return;
-
-    setApprovalBusy(true);
-    setAssistantStatus('thinking');
-    setNotice('');
-    try {
-      const response = await fetch('/api/development/approval-test', {
-        method: 'POST',
-        headers: { Accept: 'application/json' },
-      });
-      const payload = (await response.json()) as {
-        approval?: PendingApproval;
-        error?: string;
-      };
-
-      if (response.status !== 409 || !payload.approval) {
-        throw new Error(payload.error || 'Development approval test could not start.');
+      const next = (error as { data?: { approval?: StreamApproval } } | undefined)?.data?.approval;
+      if (decision === 'approve' && next) {
+        // The approved step ran; the task needs another approval to continue.
+        setPendingApproval({ ...next, conversationId: approval.conversationId, runId: approval.runId });
+        setAssistantStatus('online');
+        setNotice('Approved. Jarvis needs one more approval to continue.');
+      } else {
+        // 409 means the approval was already used, rejected or expired: drop the stale card.
+        if ((error as { status?: number } | undefined)?.status === 409) setPendingApproval(null);
+        setAssistantStatus('error');
+        setNotice(getAssistantErrorMessage(error));
       }
-
-      setPendingApproval(payload.approval);
-      setAssistantStatus('online');
-      setNotice('Development confirmation test is awaiting your approval.');
-    } catch (error) {
-      setAssistantStatus('error');
-      setNotice(error instanceof Error ? error.message : 'Development approval test could not start.');
     } finally {
+      if (poll !== undefined) window.clearInterval(poll);
+      setRunSteps([]);
       setApprovalBusy(false);
     }
   };
+
+  // Ticks once a second while an approval is open, for its countdown.
+  useEffect(() => {
+    if (!pendingApproval) return;
+    setClock(Date.now());
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [pendingApproval]);
 
   useEffect(() => {
     if (!speechAvailable) {
@@ -1291,8 +1408,15 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
   // The conversation row is created lazily by the first send (createConversationForMessage),
   // so New Chat is synchronous: no empty rows and no window where a send targets the old chat.
   const startNewConversation = () => {
-    sendAssistantMessage.reset();
+    // A task still running for the previous chat keeps going and saves its reply there;
+    // it just stops updating this screen.
+    sendTokenRef.current += 1;
     sendingRef.current = false;
+    streamAbortRef.current = null;
+    setWorking(false);
+    setStreamingText('');
+    setRunSteps([]);
+    setChatError(null);
     selectConversation(undefined);
     setMessages([{ ...welcomeMessage, id: `welcome-${Date.now()}`, timestamp: now() }]);
     setDraft('');
@@ -1347,7 +1471,7 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
                   <button
                     type="button"
                     onClick={() => void loadConversation(conversation.id)}
-                    disabled={sendAssistantMessage.isPending}
+                    disabled={working}
                     className={`min-w-0 flex-1 truncate rounded-lg px-3 py-2 text-left text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] ${
                       activeConversationId === conversation.id
                         ? 'bg-[hsl(var(--sidebar-accent))] font-semibold text-[hsl(var(--sidebar-foreground))]'
@@ -1360,7 +1484,7 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
                   <button
                     type="button"
                     onClick={() => void deleteConversation(conversation.id)}
-                    disabled={sendAssistantMessage.isPending}
+                    disabled={working}
                     className="rounded-md p-1.5 text-[hsl(var(--sidebar-foreground)/0.5)] opacity-0 transition-opacity hover:bg-[hsl(var(--sidebar-accent))] hover:text-[hsl(var(--accent))] focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] group-hover:opacity-100 disabled:opacity-30"
                     aria-label={`Delete ${conversation.title}`}
                     data-testid={`button-delete-conversation-${conversation.id}`}
@@ -1424,17 +1548,6 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
                   </button>
                 ))}
               </div>
-              {import.meta.env.DEV && (
-                <button
-                  type="button"
-                  onClick={() => void startDevelopmentApprovalTest()}
-                  disabled={approvalBusy || Boolean(pendingApproval)}
-                  className="rounded-full border border-dashed border-[hsl(var(--primary)/0.55)] bg-[hsl(var(--primary)/0.06)] px-3 py-2 text-[10px] font-bold transition-all hover:bg-[hsl(var(--primary)/0.12)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] disabled:opacity-50"
-                  data-testid="button-development-approval-test"
-                >
-                  Test approval flow
-                </button>
-              )}
               <button
                 type="button"
                 onClick={startNewConversation}
@@ -1494,19 +1607,36 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
                 />
               ))}
 
-              {pendingApproval && (
-                <div className="message-in ml-11 max-w-[430px] rounded-[15px] border border-[hsl(var(--primary)/0.35)] bg-[hsl(var(--primary)/0.07)] px-4 py-3" data-testid="approval-request">
-                  <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-[hsl(var(--muted-foreground))]">Approval required · {pendingApproval.toolName}</p>
-                  <p className="mt-2 text-[13px] font-semibold">{pendingApproval.title}</p>
-                  <p className="mt-1 text-[11px] leading-relaxed text-[hsl(var(--muted-foreground))]">{pendingApproval.summary}</p>
-                  <div className="mt-3 flex gap-2">
-                    <button type="button" onClick={() => decideApproval('approve')} disabled={approvalBusy} data-testid="button-approve-action" className="rounded-full bg-[hsl(var(--primary))] px-3 py-1.5 text-[10px] font-bold text-[hsl(var(--primary-foreground))] disabled:opacity-50">Approve</button>
-                    <button type="button" onClick={() => decideApproval('reject')} disabled={approvalBusy} data-testid="button-reject-action" className="rounded-full border border-[hsl(var(--border))] px-3 py-1.5 text-[10px] font-bold disabled:opacity-50">Reject</button>
+              {pendingApproval && (!pendingApproval.conversationId || pendingApproval.conversationId === activeConversationId) && (() => {
+                const remaining = timeLeft(pendingApproval.expiresAt, clock);
+                return (
+                  <div className="message-in ml-11 max-w-[430px] rounded-[15px] border border-[hsl(var(--primary)/0.35)] bg-[hsl(var(--primary)/0.07)] px-4 py-3" data-testid="approval-request">
+                    <p className="flex justify-between gap-3 font-mono text-[9px] uppercase tracking-[0.14em] text-[hsl(var(--muted-foreground))]">
+                      <span>Approval required · {pendingApproval.toolName}</span>
+                      <span data-testid="approval-countdown">{remaining ? `expires in ${remaining}` : 'expired'}</span>
+                    </p>
+                    <p className="mt-2 text-[13px] font-semibold">{pendingApproval.title}</p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[hsl(var(--muted-foreground))]">{pendingApproval.summary}</p>
+                    {approvalBusy && runSteps.length > 0 && (
+                      <ul className="mt-2 space-y-1 font-mono text-[9px] uppercase tracking-[0.1em] text-[hsl(var(--muted-foreground))]" data-testid="approval-steps">
+                        {runSteps.map((step) => <li key={step.id}>{describeStep(step)}</li>)}
+                      </ul>
+                    )}
+                    <div className="mt-3 flex gap-2">
+                      {remaining ? (
+                        <>
+                          <button type="button" onClick={() => decideApproval('approve')} disabled={approvalBusy} data-testid="button-approve-action" className="rounded-full bg-[hsl(var(--primary))] px-3 py-1.5 text-[10px] font-bold text-[hsl(var(--primary-foreground))] disabled:opacity-50">{approvalBusy ? 'Working…' : 'Approve'}</button>
+                          <button type="button" onClick={() => decideApproval('reject')} disabled={approvalBusy} data-testid="button-reject-action" className="rounded-full border border-[hsl(var(--border))] px-3 py-1.5 text-[10px] font-bold disabled:opacity-50">Reject</button>
+                        </>
+                      ) : (
+                        <button type="button" onClick={() => { setPendingApproval(null); setNotice('The approval expired, so that action did not run. Ask again if you still want it.'); }} data-testid="button-dismiss-approval" className="rounded-full border border-[hsl(var(--border))] px-3 py-1.5 text-[10px] font-bold">Dismiss</button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
-              {messages.length === 1 && !sendAssistantMessage.isPending && (
+              {messages.length === 1 && !working && (
                 <div className="message-in ml-11 mt-8">
                   <p className="mb-2 font-mono text-[9px] uppercase tracking-[0.16em] text-[hsl(var(--muted-foreground))]">
                     Try asking
@@ -1527,33 +1657,46 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
                 </div>
               )}
 
-              {sendAssistantMessage.isPending && (
+              {working && (
                 <div className="message-in flex gap-3" data-testid="status-thinking">
                   <div className="mt-1 grid size-8 shrink-0 place-items-center rounded-[11px] bg-[hsl(var(--primary)/0.14)]">
                     <Sparkles size={14} />
                   </div>
-                  <div className="rounded-[18px] rounded-tl-[5px] border border-[hsl(var(--border)/0.82)] bg-[hsl(var(--card)/0.9)] px-4 py-4">
-                    <div className="flex items-center gap-1.5">
-                      <span className="thinking-dot size-1.5 rounded-full bg-[hsl(var(--primary))]" />
-                      <span className="thinking-dot size-1.5 rounded-full bg-[hsl(var(--primary))]" />
-                      <span className="thinking-dot size-1.5 rounded-full bg-[hsl(var(--primary))]" />
-                      <span className="ml-1 font-mono text-[9px] uppercase tracking-[0.13em] text-[hsl(var(--muted-foreground))]">
-                        thinking
-                      </span>
-                    </div>
+                  <div className="max-w-[86%] rounded-[18px] rounded-tl-[5px] border border-[hsl(var(--border)/0.82)] bg-[hsl(var(--card)/0.9)] px-4 py-3">
+                    {runSteps.length > 0 && (
+                      <ul className="mb-2 space-y-1 font-mono text-[9px] uppercase tracking-[0.1em] text-[hsl(var(--muted-foreground))]" data-testid="run-steps">
+                        {runSteps.map((step) => (
+                          <li key={step.id} className={step.status === 'failed' ? 'text-[hsl(var(--destructive))]' : ''}>
+                            {describeStep(step)}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {streamingText ? (
+                      <p className="whitespace-pre-wrap text-[14px] leading-[1.65]" data-testid="streaming-text">{streamingText}</p>
+                    ) : (
+                      <div className="flex items-center gap-1.5 py-1">
+                        <span className="thinking-dot size-1.5 rounded-full bg-[hsl(var(--primary))]" />
+                        <span className="thinking-dot size-1.5 rounded-full bg-[hsl(var(--primary))]" />
+                        <span className="thinking-dot size-1.5 rounded-full bg-[hsl(var(--primary))]" />
+                        <span className="ml-1 font-mono text-[9px] uppercase tracking-[0.13em] text-[hsl(var(--muted-foreground))]">
+                          thinking
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
 
-              {sendAssistantMessage.isError && (
+              {chatError && !working && (
                 <div className="message-in ml-11 flex max-w-[430px] items-center gap-3 rounded-[15px] border border-[hsl(var(--destructive)/0.25)] bg-[hsl(var(--destructive)/0.07)] px-3.5 py-3 text-[11px]" data-testid="status-error">
                   <p className="flex-1 leading-relaxed">
-                    {notice || 'Something interrupted the connection.'}
+                    {chatError}
                   </p>
                   <button
                     type="button"
                     onClick={() => {
-                      sendAssistantMessage.reset();
+                      setChatError(null);
                       handleSend(lastMessageRef.current, false);
                     }}
                     className="flex shrink-0 items-center gap-1 rounded-full bg-[hsl(var(--card))] px-2.5 py-1.5 font-bold shadow-sm transition-colors hover:bg-[hsl(var(--muted))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
@@ -1569,7 +1712,7 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
 
           <div className="sticky bottom-0 z-10 border-t border-[hsl(var(--border)/0.7)] bg-[hsl(var(--background)/0.78)] px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-3 backdrop-blur-xl sm:px-7 lg:px-10">
             <div className="mx-auto max-w-[900px]">
-              {notice && !sendAssistantMessage.isError && (
+              {notice && !chatError && (
                 <div className="mb-2 flex items-center gap-2 px-1 font-mono text-[9px] uppercase tracking-[0.1em] text-[hsl(var(--muted-foreground))]" data-testid="status-notice">
                   <Check size={11} className="text-[hsl(var(--primary))]" />
                   {notice}
@@ -1607,16 +1750,28 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
                     data-testid="input-message"
                     aria-label="Message Jarvis"
                   />
-                  <button
-                    type="button"
-                    onClick={() => handleSend(draft)}
-                    disabled={!draft.trim() || sendAssistantMessage.isPending}
-                    className="mb-0.5 grid size-10 shrink-0 place-items-center rounded-[14px] bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] shadow-[0_7px_18px_hsl(183_91%_45%_/_0.22)] transition-all hover:-translate-y-0.5 hover:shadow-[0_9px_21px_hsl(183_91%_45%_/_0.32)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
-                    aria-label="Send message"
-                    data-testid="button-send"
-                  >
-                    <ArrowUp size={18} strokeWidth={2.5} />
-                  </button>
+                  {working ? (
+                    <button
+                      type="button"
+                      onClick={() => void stopRun()}
+                      className="mb-0.5 grid size-10 shrink-0 place-items-center rounded-[14px] bg-[hsl(var(--accent))] text-[hsl(var(--accent-foreground))] transition-all hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
+                      aria-label="Stop Jarvis"
+                      data-testid="button-stop"
+                    >
+                      <Square size={14} strokeWidth={2.5} fill="currentColor" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleSend(draft)}
+                      disabled={!draft.trim()}
+                      className="mb-0.5 grid size-10 shrink-0 place-items-center rounded-[14px] bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] shadow-[0_7px_18px_hsl(183_91%_45%_/_0.22)] transition-all hover:-translate-y-0.5 hover:shadow-[0_9px_21px_hsl(183_91%_45%_/_0.32)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
+                      aria-label="Send message"
+                      data-testid="button-send"
+                    >
+                      <ArrowUp size={18} strokeWidth={2.5} />
+                    </button>
+                  )}
                 </div>
                 <div className="mt-1 flex items-center justify-between border-t border-[hsl(var(--border)/0.55)] px-1.5 pt-2">
                   <div className="flex items-center gap-2 font-mono text-[9px] uppercase tracking-[0.1em] text-[hsl(var(--muted-foreground))]">

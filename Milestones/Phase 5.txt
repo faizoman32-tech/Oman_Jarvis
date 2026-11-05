@@ -23,7 +23,7 @@ Extend JARVIS with practical tool integrations while maintaining the Phase 4 saf
 
 ### Infrastructure
 - **OAuth Framework** - Secure token management for external services — NOT REQUIRED for current deliverable (no OAuth tools in scope)
-- **Rate Limiting** - Per-user/IP limits on /api/chat and approval endpoints ✅ IMPLEMENTED + VERIFIED (global 100/min, strict 20/min, approval 10/min; headers + 429 + Retry-After)
+- **Rate Limiting** - Per-user/IP limits on /api/chat and approval endpoints ✅ IMPLEMENTED + VERIFIED (global 100/min, strict 20/min, approval 10/min; headers + 429 + Retry-After) — CORRECTION 2026-11-05: the strict 20/min chat limiter was defined but never applied; it is applied since Phase 6 (see Phase 6.txt).
 - **Vector Memory** - pgvector for semantic memory search — NOT REQUIRED for current deliverable
 - **Streaming Responses** - SSE for lower perceived latency — NOT REQUIRED for current deliverable
 - **Conversation Persistence** - Server-side history with ownership — NOT REQUIRED — CURRENT ARCHITECTURE IS INTENTIONAL (browser localStorage `jarvis-assistant-conversation-v1`, 100 messages; server-side `PersistentMemoryStore` for long-term memory)

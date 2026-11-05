@@ -98,6 +98,9 @@ const forgetInputSchema = {
     if (!query && !memoryId) {
       throw new Error("A memory description or ID is required.");
     }
+    if (memoryId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(memoryId)) {
+      throw new Error("Memory ID must be a memory's exact ID.");
+    }
     return {
       query: query || undefined,
       memoryId: memoryId || undefined,
@@ -127,10 +130,10 @@ export const rememberMemoryTool: AssistantTool<RememberMemoryInput> = {
       return { ok: false, error: "Long-term memory is not available." };
     }
     try {
-      const saved = await memory.create(input);
+      const { memory: saved, created } = await memory.remember(input);
       return {
         ok: true,
-        message: "Memory saved.",
+        message: created ? "Memory saved." : "This was already remembered; no duplicate was created.",
         memory: {
           id: saved.id,
           content: saved.content,
@@ -148,7 +151,7 @@ export const rememberMemoryTool: AssistantTool<RememberMemoryInput> = {
 export const forgetMemoryTool: AssistantTool<ForgetMemoryInput> = {
   name: "forget_memory",
   description:
-    "Remove a long-term personal memory only when the user explicitly asks Jarvis to forget or remove it. Delete only the closest matching memory, never all memories.",
+    "Remove one long-term personal memory only when the user explicitly asks Jarvis to forget or remove it. A description deletes only when exactly one memory clearly matches; otherwise the result lists candidates with their IDs, and you should ask the user which one before calling again with memoryId.",
   inputSchema: forgetInputSchema,
   permission: "safe",
   async execute(input, context) {
@@ -157,21 +160,33 @@ export const forgetMemoryTool: AssistantTool<ForgetMemoryInput> = {
       return { ok: false, error: "Long-term memory is not available." };
     }
     try {
-      const deleted = await memory.forget(input.query ?? "", input.memoryId);
-      return deleted
-        ? {
-            ok: true,
-            message: "Memory removed.",
-            memory: {
-              id: deleted.id,
-              content: deleted.content,
-              category: deleted.category,
-            },
-          }
-        : {
-            ok: false,
-            message: "No matching memory was found. Nothing was changed.",
-          };
+      const decision = await memory.forget(input.query ?? "", input.memoryId);
+      if (decision.status === "match") {
+        return {
+          ok: true,
+          message: "Memory removed.",
+          memory: {
+            id: decision.memory.id,
+            content: decision.memory.content,
+            category: decision.memory.category,
+          },
+        };
+      }
+      if (decision.status === "ambiguous") {
+        return {
+          ok: false,
+          message: "More than one memory could match, so nothing was deleted. Ask the user which one to forget.",
+          candidates: decision.candidates.map((candidate) => ({
+            id: candidate.id,
+            content: candidate.content,
+            category: candidate.category,
+          })),
+        };
+      }
+      return {
+        ok: false,
+        message: "No matching memory was found. Nothing was changed.",
+      };
     } catch (error) {
       return memoryFailure(error);
     }

@@ -2,6 +2,7 @@ import type {
   AIProvider,
   AssistantProviderMessage,
   ProviderCompletion,
+  ProviderCompletionOptions,
   ProviderToolDefinition,
 } from "./types";
 
@@ -36,6 +37,7 @@ export type ProviderTransport = (
   messages: AssistantProviderMessage[],
   tools: ProviderToolDefinition[],
   signal?: AbortSignal,
+  options?: ProviderCompletionOptions,
 ) => Promise<ProviderCompletion>;
 
 export type { AIProvider };

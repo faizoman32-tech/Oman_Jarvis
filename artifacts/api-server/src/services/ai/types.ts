@@ -29,6 +29,13 @@ export type ProviderCompletion = {
   toolCalls: ProviderToolCall[];
 };
 
+export type ProviderCompletionOptions = {
+  /** "none" keeps the tool definitions visible but tells the model not to call any. */
+  toolChoice?: "auto" | "none";
+  /** When set, the reply is streamed and each text piece is passed here as it arrives. */
+  onDelta?: (text: string) => void;
+};
+
 export type AIProvider = {
   readonly id: string;
   readonly model: string;
@@ -36,5 +43,6 @@ export type AIProvider = {
     messages: AssistantProviderMessage[],
     tools: ProviderToolDefinition[],
     signal?: AbortSignal,
+    options?: ProviderCompletionOptions,
   ) => Promise<ProviderCompletion>;
 };

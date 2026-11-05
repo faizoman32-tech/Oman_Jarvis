@@ -14,6 +14,8 @@ tags:
     description: Jarvis assistant chat operations
   - name: memory
     description: Long-term personal memory operations
+  - name: runs
+    description: Agent task progress and cancellation
 paths:
   /healthz:
     get:
@@ -127,6 +129,64 @@ paths:
         "409":
           description: Approval cannot be rejected
           content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+  /runs:
+    get:
+      operationId: listConversationRuns
+      tags: [runs]
+      summary: Recent agent tasks of a conversation, including any pending approval
+      parameters:
+        - name: conversationId
+          in: query
+          required: true
+          schema: { type: string, pattern: "^[0-9a-fA-F-]{36}$" }
+      responses:
+        "200":
+          description: Recent runs, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RunResponse" }
+        "400":
+          description: Invalid conversation id
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+  /runs/{id}:
+    get:
+      operationId: getRun
+      tags: [runs]
+      summary: One agent task with its steps
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[0-9a-fA-F-]{36}$" }
+      responses:
+        "200":
+          description: Run
+          content: { application/json: { schema: { $ref: "#/components/schemas/RunResponse" } } }
+        "404":
+          description: Run not found
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+  /runs/{id}/cancel:
+    post:
+      operationId: cancelRun
+      tags: [runs]
+      summary: Stop a running or approval-waiting agent task
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[0-9a-fA-F-]{36}$" }
+      responses:
+        "200":
+          description: Cancellation accepted
+          content: { application/json: { schema: { $ref: "#/components/schemas/RunResponse" } } }
+        "404":
+          description: Run not found
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+        "409":
+          description: Run already finished
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
   /memory:
     get:
       operationId: listMemories
@@ -171,6 +231,12 @@ paths:
       responses:
         "201":
           description: Saved memory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemoryResponse"
+        "200":
+          description: Identical memory already existed; it is returned unchanged except for importance
           content:
             application/json:
               schema:
@@ -301,6 +367,10 @@ components:
           type: string
           pattern: "^[0-9a-fA-F-]{36}$"
           description: Optional id of the persisted conversation this message belongs to.
+        clientRequestId:
+          type: string
+          pattern: "^[A-Za-z0-9_-]{8,100}$"
+          description: Optional client-generated id; repeating it never runs the same request twice (streaming endpoint).
         message:
           type: string
           minLength: 1
@@ -418,6 +488,40 @@ components:
           type: number
           multipleOf: 1
       required: [deletedCount]
+    RunStep:
+      type: object
+      properties:
+        id: { type: string }
+        toolName: { type: string }
+        status: { type: string, enum: [running, completed, failed, awaiting_approval, skipped] }
+        errorCode: { type: string }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
+      required: [id, toolName, status, startedAt]
+    PendingApproval:
+      type: object
+      properties:
+        id: { type: string, pattern: "^[0-9a-fA-F-]{36}$" }
+        toolName: { type: string }
+        title: { type: string }
+        summary: { type: string }
+        expiresAt: { type: string, format: date-time }
+      required: [id, toolName, title, summary, expiresAt]
+    RunResponse:
+      type: object
+      properties:
+        id: { type: string, pattern: "^[0-9a-fA-F-]{36}$" }
+        conversationId: { type: string, nullable: true }
+        status: { type: string, enum: [running, awaiting_approval, completed, failed, cancelled] }
+        steps:
+          type: array
+          items: { $ref: "#/components/schemas/RunStep" }
+        reply: { type: string, nullable: true }
+        error: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        pendingApproval: { $ref: "#/components/schemas/PendingApproval" }
+      required: [id, conversationId, status, steps, reply, error, createdAt, updatedAt]
     ErrorResponse:
       type: object
       properties:

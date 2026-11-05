@@ -10,15 +10,20 @@ import {
   UpdateMemoryParams,
   UpdateMemoryResponse,
 } from "@workspace/api-zod";
+import type { AuthenticatedRequest } from "../middlewares/auth";
 import {
   createPersistentMemoryStore,
+  memoryOwnerKeyFor,
   MemoryInputError,
   MemoryNotFoundError,
   type MemoryRecord,
 } from "../services/memory";
 
 const router: IRouter = Router();
-const memoryStore = createPersistentMemoryStore();
+// Each request works only with the memories of the client that made it.
+function memoryStoreFor(req: Request) {
+  return createPersistentMemoryStore(memoryOwnerKeyFor((req as AuthenticatedRequest).auth?.clientId));
+}
 
 function toResponse(memory: MemoryRecord) {
   return {
@@ -47,7 +52,7 @@ router.get("/memory", async (req, res): Promise<void> => {
   }
 
   try {
-    const memories = await memoryStore.getAll({
+    const memories = await memoryStoreFor(req).getAll({
       query: parsed.data.query,
       category: parsed.data.category,
     });
@@ -67,8 +72,8 @@ router.post("/memory", async (req, res): Promise<void> => {
   }
 
   try {
-    const memory = await memoryStore.create(parsed.data);
-    res.status(201).json(CreateMemoryResponse.parse(toResponse(memory)));
+    const { memory, created } = await memoryStoreFor(req).remember(parsed.data);
+    res.status(created ? 201 : 200).json(CreateMemoryResponse.parse(toResponse(memory)));
   } catch (error) {
     if (error instanceof MemoryInputError) {
       res.status(error.status).json({ error: error.message });
@@ -80,7 +85,7 @@ router.post("/memory", async (req, res): Promise<void> => {
 
 router.delete("/memory/clear", async (req, res): Promise<void> => {
   try {
-    const deletedCount = await memoryStore.clear();
+    const deletedCount = await memoryStoreFor(req).clear();
     res.json(ClearMemoriesResponse.parse({ deletedCount }));
   } catch (error) {
     reportStorageFailure(req, res);
@@ -96,7 +101,7 @@ router.patch("/memory/:id", async (req, res): Promise<void> => {
   }
 
   try {
-    const memory = await memoryStore.update(path.data.id, parsed.data);
+    const memory = await memoryStoreFor(req).update(path.data.id, parsed.data);
     res.json(UpdateMemoryResponse.parse(toResponse(memory)));
   } catch (error) {
     if (error instanceof MemoryInputError || error instanceof MemoryNotFoundError) {
@@ -115,7 +120,7 @@ router.delete("/memory/:id", async (req, res): Promise<void> => {
   }
 
   try {
-    await memoryStore.delete(path.data.id);
+    await memoryStoreFor(req).delete(path.data.id);
     res.status(204).send();
   } catch (error) {
     if (error instanceof MemoryNotFoundError) {

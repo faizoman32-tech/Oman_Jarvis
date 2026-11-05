@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import app from "./app";
 import { logger } from "./lib/logger";
+import { runService } from "./services/runs";
 
 const rawPort = process.env["PORT"];
 
@@ -23,4 +24,12 @@ app.listen(port, (err) => {
   }
 
   logger.info({ port }, "Server listening");
+
+  // Tasks that were running when the previous server process stopped can never
+  // finish; mark them failed so the app does not show them as still in progress.
+  runService.failInterrupted()
+    .then((count) => {
+      if (count > 0) logger.info({ count }, "Marked interrupted tasks as failed");
+    })
+    .catch(() => logger.warn("Could not check for interrupted tasks"));
 });

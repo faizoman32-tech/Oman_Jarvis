@@ -14,6 +14,11 @@ export interface AssistantChatInput {
      */
   conversationId?: string;
   /**
+     * Optional client-generated id; repeating it never runs the same request twice (streaming endpoint).
+     * @pattern ^[A-Za-z0-9_-]{8,100}$
+     */
+  clientRequestId?: string;
+  /**
      * @minLength 1
      * @maxLength 4000
      */
