@@ -9,6 +9,11 @@ import type { AssistantChatMessage } from './assistantChatMessage';
 
 export interface AssistantChatInput {
   /**
+     * Optional id of the persisted conversation this message belongs to.
+     * @pattern ^[0-9a-fA-F-]{36}$
+     */
+  conversationId?: string;
+  /**
      * @minLength 1
      * @maxLength 4000
      */

@@ -4,10 +4,12 @@ import {
   SendAssistantMessageResponse,
 } from "@workspace/api-zod";
 import {
+  AssistantApprovalRequiredError,
   AssistantServiceError,
+  continueApprovedTool,
   runAssistant,
 } from "../services/ai/assistant-service";
-import { ProviderError } from "../services/ai/provider";
+import { ProviderError, type AIProvider } from "../services/ai/provider";
 import { createOpenRouterProvider } from "../services/ai/openrouter";
 import {
   MAX_MESSAGE_LENGTH,
@@ -16,14 +18,95 @@ import {
 } from "../services/conversation/history";
 import { createActivityLogger } from "../services/audit/activity";
 import { createIntegrationRegistry } from "../services/integrations";
-import { createRequestMemoryStore } from "../services/memory";
-import { createToolRegistry } from "../services/tools";
+import { createPersistentMemoryStore } from "../services/memory";
+import { createToolRegistry, type ToolRegistry } from "../services/tools";
+import { createApprovalService, type ApprovalService } from "../services/approvals";
+import { approvalRateLimiter } from "../middlewares/rate-limit";
 
-const router: IRouter = Router();
-const toolRegistry = createToolRegistry();
-const integrationRegistry = createIntegrationRegistry();
+export type AssistantRouterOptions = {
+  toolRegistry?: ToolRegistry;
+  approvals?: ApprovalService;
+  createProvider?: () => AIProvider;
+};
 
-router.post("/assistant/chat", async (req, res): Promise<void> => {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isLocalJarvisOrigin(req: { get(name: string): string | undefined }): boolean {
+  const origin = req.get("origin");
+  return origin === "http://localhost:5000" || origin === "http://127.0.0.1:5000";
+}
+
+function getRouteId(value: string | string[] | undefined): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+export function createAssistantRouter(options: AssistantRouterOptions = {}): IRouter {
+  const router: IRouter = Router();
+  const toolRegistry = options.toolRegistry ?? createToolRegistry();
+  const integrationRegistry = createIntegrationRegistry();
+  const approvals = options.approvals ?? createApprovalService();
+  const createProvider = options.createProvider ?? createOpenRouterProvider;
+
+  router.post("/approvals/:id/approve", approvalRateLimiter.middleware(), async (req, res): Promise<void> => {
+    if (!isLocalJarvisOrigin(req)) {
+      res.status(403).json({ error: "Approval is available only from the local Jarvis app." });
+      return;
+    }
+    const approvalId = getRouteId(req.params.id);
+    if (!approvalId) {
+      res.status(400).json({ error: "Approval id is required." });
+      return;
+    }
+    try {
+      const approval = await approvals.claim(approvalId);
+      if (!isRecord(approval.continuation)) {
+        throw new AssistantServiceError("tool_execution", 502, "Approval continuation is invalid.");
+      }
+      const activity = createActivityLogger({
+        info: (metadata, messageText) => req.log.info(metadata, messageText),
+        warn: (metadata, messageText) => req.log.warn(metadata, messageText),
+      });
+      activity.record("approval_approved", { traceId: approval.traceId });
+      const completed = await continueApprovedTool({
+        provider: createProvider(),
+        toolRegistry,
+        memory: createPersistentMemoryStore(),
+        activity,
+        traceId: approval.traceId,
+        toolName: approval.toolName,
+        validatedInput: approval.validatedInput,
+        continuation: approval.continuation,
+      });
+      await approvals.complete(approval.id, "executed", completed.result);
+      activity.record("approval_executed", { traceId: approval.traceId });
+      res.json({ reply: completed.reply, approvalId: approval.id, status: "executed" });
+    } catch (error) {
+      const status = error instanceof AssistantServiceError ? error.status : 409;
+      res.status(status).json({ error: error instanceof Error ? error.message : "Approval could not be completed." });
+    }
+  });
+
+  router.post("/approvals/:id/reject", approvalRateLimiter.middleware(), async (req, res): Promise<void> => {
+    if (!isLocalJarvisOrigin(req)) {
+      res.status(403).json({ error: "Approval is available only from the local Jarvis app." });
+      return;
+    }
+    const approvalId = getRouteId(req.params.id);
+    if (!approvalId) {
+      res.status(400).json({ error: "Approval id is required." });
+      return;
+    }
+    try {
+      const status = await approvals.reject(approvalId);
+      res.json({ approvalId, status });
+    } catch (error) {
+      res.status(409).json({ error: error instanceof Error ? error.message : "Approval could not be rejected." });
+    }
+  });
+
+  router.post("/chat", async (req, res): Promise<void> => {
   const parsed = SendAssistantMessageBody.safeParse(req.body);
   if (!parsed.success) {
     req.log.warn(
@@ -73,11 +156,12 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
     const result = await runAssistant({
       message,
       history,
-      provider: createOpenRouterProvider(),
+      provider: createProvider(),
       toolRegistry,
-      memory: createRequestMemoryStore(),
+      memory: createPersistentMemoryStore(),
       integrations: integrationRegistry,
       activity,
+      approvals,
       signal: controller.signal,
     });
 
@@ -93,6 +177,19 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
       res.destroyed ||
       res.writableEnded
     ) {
+      return;
+    }
+
+    if (error instanceof AssistantApprovalRequiredError) {
+      res.status(error.status).json({
+        approval: {
+          id: error.approval.id,
+          toolName: error.approval.toolName,
+          title: error.approval.preview.title,
+          summary: error.approval.preview.summary,
+          expiresAt: error.approval.expiresAt.toISOString(),
+        },
+      });
       return;
     }
 
@@ -121,6 +218,9 @@ router.post("/assistant/chat", async (req, res): Promise<void> => {
     req.off("aborted", abortForClientDisconnect);
     res.off("close", abortForClientDisconnect);
   }
-});
+  });
 
-export default router;
+  return router;
+}
+
+export default createAssistantRouter();

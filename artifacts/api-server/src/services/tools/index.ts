@@ -1,9 +1,29 @@
+import { calculatorTool } from "./calculator";
 import { getCurrentTimeTool } from "./get-current-time";
+import { forgetMemoryTool, rememberMemoryTool } from "./memory-tools";
 import { ToolRegistry } from "./registry";
+import { developmentConfirmationTestTool } from "./development-confirmation";
+import { isWebSearchConfigured, webSearchTool } from "./web-search";
+import { fileOpsTool } from "./file-ops";
+
+export const DEVELOPMENT_APPROVAL_TEST_ENABLED =
+  process.env.JARVIS_DEVELOPMENT_APPROVAL_TEST === "1";
 
 export function createToolRegistry(): ToolRegistry {
   const registry = new ToolRegistry();
+  registry.register(calculatorTool);
   registry.register(getCurrentTimeTool);
+  registry.register(rememberMemoryTool);
+  registry.register(forgetMemoryTool);
+  // Only offer web search to the model when a search provider key is configured;
+  // otherwise the model answers from its own knowledge instead of failing a tool call.
+  if (isWebSearchConfigured()) {
+    registry.register(webSearchTool);
+  }
+  registry.register(fileOpsTool);
+  if (DEVELOPMENT_APPROVAL_TEST_ENABLED) {
+    registry.register(developmentConfirmationTestTool);
+  }
   return registry;
 }
 
@@ -12,9 +32,15 @@ export {
   ToolExecutionError,
   ToolRegistry,
 } from "./registry";
+export { ToolHandlerError } from "./types";
+export { evaluatePermission } from "./permission";
 export type {
   AssistantTool,
+  ToolExecutionResult,
   ToolExecutionContext,
   ToolInputSchema,
   ToolPermission,
+  ToolPermissionDecision,
+  TrustedToolAuthorization,
+  ToolTrace,
 } from "./types";

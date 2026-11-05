@@ -6,9 +6,21 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from './approvalExecutionResponse';
+export * from './approvalExecutionResponseStatus';
+export * from './approvalRequiredResponse';
+export * from './approvalRequiredResponseApproval';
+export * from './approvalStatusResponse';
+export * from './approvalStatusResponseStatus';
 export * from './assistantChatInput';
 export * from './assistantChatMessage';
 export * from './assistantChatMessageRole';
 export * from './assistantChatResponse';
+export * from './createMemoryInput';
 export * from './errorResponse';
 export * from './healthStatus';
+export * from './listMemoriesParams';
+export * from './memoryClearResponse';
+export * from './memoryListResponse';
+export * from './memoryResponse';
+export * from './updateMemoryInput';

@@ -10,8 +10,8 @@ import { ProviderError, type ProviderTransport } from "./provider";
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const DEFAULT_OPENROUTER_MODEL =
   "nvidia/nemotron-3-ultra-550b-a55b:free";
-const OPENROUTER_TIMEOUT_MS = 12_000;
-const MAX_ATTEMPTS = 3;
+const OPENROUTER_TIMEOUT_MS = 150_000;
+const MAX_ATTEMPTS = 2;
 
 function isRetryableStatus(status: number): boolean {
   return status === 408 || status === 425 || status === 429 || status >= 500;
@@ -82,11 +82,13 @@ function createOpenRouterTransport(
   ): Promise<ProviderCompletion> => {
     const controller = new AbortController();
     const abortFromParent = () => controller.abort();
+
     if (signal?.aborted) {
       controller.abort();
     } else {
       signal?.addEventListener("abort", abortFromParent, { once: true });
     }
+
     const timeout = setTimeout(
       () => controller.abort(),
       OPENROUTER_TIMEOUT_MS,
@@ -103,6 +105,7 @@ function createOpenRouterTransport(
           model,
           messages,
           ...(tools.length > 0 ? { tools, tool_choice: "auto" } : {}),
+          reasoning: { effort: "low" },
           temperature: 0.7,
           max_tokens: 8192,
         }),
@@ -122,7 +125,9 @@ function createOpenRouterTransport(
           };
         }>;
       };
+
       const message = payload.choices?.[0]?.message;
+
       const toolCalls = Array.isArray(message?.tool_calls)
         ? message.tool_calls.filter(
             (toolCall) =>
@@ -132,6 +137,7 @@ function createOpenRouterTransport(
               typeof toolCall.function?.arguments === "string",
           )
         : [];
+
       const content =
         typeof message?.content === "string" ? message.content.trim() : null;
 
@@ -140,6 +146,7 @@ function createOpenRouterTransport(
           "empty_response",
           502,
           "OpenRouter returned no usable response.",
+          true,
         );
       }
 
@@ -183,6 +190,7 @@ export class OpenRouterProvider implements AIProvider {
   ) {
     this.apiKey = apiKey?.trim();
     this.model = model.trim();
+
     this.transport = this.apiKey
       ? createOpenRouterTransport(this.apiKey, this.model)
       : undefined;
@@ -218,6 +226,7 @@ export class OpenRouterProvider implements AIProvider {
     }
 
     let lastError: ProviderError | undefined;
+
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
       try {
         return await this.transport(messages, tools, signal);
@@ -231,6 +240,7 @@ export class OpenRouterProvider implements AIProvider {
                 "Jarvis could not reach OpenRouter. Please try again.",
                 true,
               );
+
         lastError = failure;
 
         if (signal?.aborted) {

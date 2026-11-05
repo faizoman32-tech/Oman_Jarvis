@@ -20,10 +20,19 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  ApprovalExecutionResponse,
+  ApprovalRequiredResponse,
+  ApprovalStatusResponse,
   AssistantChatInput,
   AssistantChatResponse,
+  CreateMemoryInput,
   ErrorResponse,
-  HealthStatus
+  HealthStatus,
+  ListMemoriesParams,
+  MemoryClearResponse,
+  MemoryListResponse,
+  MemoryResponse,
+  UpdateMemoryInput
 } from './api.schemas';
 
 import { customFetch } from '../custom-fetch';
@@ -136,7 +145,7 @@ export const getSendAssistantMessageUrl = () => {
 
 
 
-  return `/api/assistant/chat`
+  return `/api/chat`
 }
 
 /**
@@ -158,7 +167,7 @@ export const sendAssistantMessage = async (assistantChatInput: AssistantChatInpu
 
 
 
-export const getSendAssistantMessageMutationOptions = <TError = ErrorType<ErrorResponse>,
+export const getSendAssistantMessageMutationOptions = <TError = ErrorType<ErrorResponse | ApprovalRequiredResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendAssistantMessage>>, TError,{data: BodyType<AssistantChatInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof sendAssistantMessage>>, TError,{data: BodyType<AssistantChatInput>}, TContext> => {
 
@@ -187,12 +196,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type SendAssistantMessageMutationResult = NonNullable<Awaited<ReturnType<typeof sendAssistantMessage>>>
     export type SendAssistantMessageMutationBody = BodyType<AssistantChatInput>
-    export type SendAssistantMessageMutationError = ErrorType<ErrorResponse>
+    export type SendAssistantMessageMutationError = ErrorType<ErrorResponse | ApprovalRequiredResponse>
 
     /**
  * @summary Send a message to Jarvis
  */
-export const useSendAssistantMessage = <TError = ErrorType<ErrorResponse>,
+export const useSendAssistantMessage = <TError = ErrorType<ErrorResponse | ApprovalRequiredResponse>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendAssistantMessage>>, TError,{data: BodyType<AssistantChatInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
         Awaited<ReturnType<typeof sendAssistantMessage>>,
@@ -201,5 +210,516 @@ export const useSendAssistantMessage = <TError = ErrorType<ErrorResponse>,
         TContext
       > => {
       return useMutation(getSendAssistantMessageMutationOptions(options));
+    }
+
+export const getApproveAssistantActionUrl = (id: string,) => {
+
+
+
+
+  return `/api/approvals/${id}/approve`
+}
+
+/**
+ * @summary Approve a pending Jarvis action
+ */
+export const approveAssistantAction = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<ApprovalExecutionResponse> => {
+
+  return customFetch<ApprovalExecutionResponse>(getApproveAssistantActionUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getApproveAssistantActionMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof approveAssistantAction>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof approveAssistantAction>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['approveAssistantAction'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof approveAssistantAction>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  approveAssistantAction(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ApproveAssistantActionMutationResult = NonNullable<Awaited<ReturnType<typeof approveAssistantAction>>>
+
+    export type ApproveAssistantActionMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary Approve a pending Jarvis action
+ */
+export const useApproveAssistantAction = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof approveAssistantAction>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof approveAssistantAction>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getApproveAssistantActionMutationOptions(options));
+    }
+
+export const getRejectAssistantActionUrl = (id: string,) => {
+
+
+
+
+  return `/api/approvals/${id}/reject`
+}
+
+/**
+ * @summary Reject a pending Jarvis action
+ */
+export const rejectAssistantAction = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<ApprovalStatusResponse> => {
+
+  return customFetch<ApprovalStatusResponse>(getRejectAssistantActionUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRejectAssistantActionMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rejectAssistantAction>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof rejectAssistantAction>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['rejectAssistantAction'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof rejectAssistantAction>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  rejectAssistantAction(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RejectAssistantActionMutationResult = NonNullable<Awaited<ReturnType<typeof rejectAssistantAction>>>
+
+    export type RejectAssistantActionMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary Reject a pending Jarvis action
+ */
+export const useRejectAssistantAction = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof rejectAssistantAction>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof rejectAssistantAction>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getRejectAssistantActionMutationOptions(options));
+    }
+
+export const getListMemoriesUrl = (params?: ListMemoriesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/memory?${stringifiedParams}` : `/api/memory`
+}
+
+/**
+ * @summary List long-term memories
+ */
+export const listMemories = async (params?: ListMemoriesParams, options?: Parameters<typeof customFetch>[1]): Promise<MemoryListResponse> => {
+
+  return customFetch<MemoryListResponse>(getListMemoriesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListMemoriesQueryKey = (params?: ListMemoriesParams,) => {
+    return [
+    `/api/memory`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListMemoriesQueryOptions = <TData = Awaited<ReturnType<typeof listMemories>>, TError = ErrorType<ErrorResponse>>(params?: ListMemoriesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listMemories>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListMemoriesQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listMemories>>> = ({ signal }) => listMemories(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listMemories>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListMemoriesQueryResult = NonNullable<Awaited<ReturnType<typeof listMemories>>>
+export type ListMemoriesQueryError = ErrorType<ErrorResponse>
+
+
+/**
+ * @summary List long-term memories
+ */
+
+export function useListMemories<TData = Awaited<ReturnType<typeof listMemories>>, TError = ErrorType<ErrorResponse>>(
+ params?: ListMemoriesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listMemories>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListMemoriesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateMemoryUrl = () => {
+
+
+
+
+  return `/api/memory`
+}
+
+/**
+ * @summary Save a long-term memory
+ */
+export const createMemory = async (createMemoryInput: CreateMemoryInput, options?: Parameters<typeof customFetch>[1]): Promise<MemoryResponse> => {
+
+  return customFetch<MemoryResponse>(getCreateMemoryUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(createMemoryInput)
+  }
+);}
+
+
+
+
+
+export const getCreateMemoryMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createMemory>>, TError,{data: BodyType<CreateMemoryInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createMemory>>, TError,{data: BodyType<CreateMemoryInput>}, TContext> => {
+
+const mutationKey = ['createMemory'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createMemory>>, {data: BodyType<CreateMemoryInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createMemory(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateMemoryMutationResult = NonNullable<Awaited<ReturnType<typeof createMemory>>>
+    export type CreateMemoryMutationBody = BodyType<CreateMemoryInput>
+    export type CreateMemoryMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary Save a long-term memory
+ */
+export const useCreateMemory = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createMemory>>, TError,{data: BodyType<CreateMemoryInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof createMemory>>,
+        TError,
+        {data: BodyType<CreateMemoryInput>},
+        TContext
+      > => {
+      return useMutation(getCreateMemoryMutationOptions(options));
+    }
+
+export const getClearMemoriesUrl = () => {
+
+
+
+
+  return `/api/memory/clear`
+}
+
+/**
+ * @summary Clear all long-term memories
+ */
+export const clearMemories = async ( options?: Parameters<typeof customFetch>[1]): Promise<MemoryClearResponse> => {
+
+  return customFetch<MemoryClearResponse>(getClearMemoriesUrl(),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getClearMemoriesMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearMemories>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof clearMemories>>, TError,void, TContext> => {
+
+const mutationKey = ['clearMemories'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof clearMemories>>, void> = () => {
+
+
+          return  clearMemories(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ClearMemoriesMutationResult = NonNullable<Awaited<ReturnType<typeof clearMemories>>>
+
+    export type ClearMemoriesMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary Clear all long-term memories
+ */
+export const useClearMemories = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearMemories>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof clearMemories>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getClearMemoriesMutationOptions(options));
+    }
+
+export const getUpdateMemoryUrl = (id: string,) => {
+
+
+
+
+  return `/api/memory/${id}`
+}
+
+/**
+ * @summary Update a long-term memory
+ */
+export const updateMemory = async (id: string,
+    updateMemoryInput: UpdateMemoryInput, options?: Parameters<typeof customFetch>[1]): Promise<MemoryResponse> => {
+
+  return customFetch<MemoryResponse>(getUpdateMemoryUrl(id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(updateMemoryInput)
+  }
+);}
+
+
+
+
+
+export const getUpdateMemoryMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateMemory>>, TError,{id: string;data: BodyType<UpdateMemoryInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateMemory>>, TError,{id: string;data: BodyType<UpdateMemoryInput>}, TContext> => {
+
+const mutationKey = ['updateMemory'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateMemory>>, {id: string;data: BodyType<UpdateMemoryInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  updateMemory(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateMemoryMutationResult = NonNullable<Awaited<ReturnType<typeof updateMemory>>>
+    export type UpdateMemoryMutationBody = BodyType<UpdateMemoryInput>
+    export type UpdateMemoryMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary Update a long-term memory
+ */
+export const useUpdateMemory = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateMemory>>, TError,{id: string;data: BodyType<UpdateMemoryInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateMemory>>,
+        TError,
+        {id: string;data: BodyType<UpdateMemoryInput>},
+        TContext
+      > => {
+      return useMutation(getUpdateMemoryMutationOptions(options));
+    }
+
+export const getDeleteMemoryUrl = (id: string,) => {
+
+
+
+
+  return `/api/memory/${id}`
+}
+
+/**
+ * @summary Delete one long-term memory
+ */
+export const deleteMemory = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDeleteMemoryUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteMemoryMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteMemory>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteMemory>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['deleteMemory'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteMemory>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  deleteMemory(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteMemoryMutationResult = NonNullable<Awaited<ReturnType<typeof deleteMemory>>>
+
+    export type DeleteMemoryMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary Delete one long-term memory
+ */
+export const useDeleteMemory = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteMemory>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof deleteMemory>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getDeleteMemoryMutationOptions(options));
     }
 

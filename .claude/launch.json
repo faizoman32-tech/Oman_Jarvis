@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "jarvis-api",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "pnpm", "--filter", "@workspace/api-server", "run", "dev"],
+      "port": 5001
+    },
+    {
+      "name": "jarvis-web",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "pnpm", "--filter", "@workspace/jarvis-assistant", "run", "dev"],
+      "port": 5000
+    }
+  ]
+}

@@ -1,0 +1,203 @@
+Now that the NVIDIA Nemotron 3 Ultra provider is working perfectly, do NOT change the AI provider, model, OpenRouter configuration, or API setup.
+
+We are building JARVIS as a GENERAL-PURPOSE PERSONAL AI ASSISTANT, not an assistant limited to my current job or any specific industry.
+
+My work, business, projects, interests, and responsibilities may change completely in the future. JARVIS must therefore be designed to adapt to whatever I am doing at any point in time.
+
+NEXT TASK: Build a robust persistent long-term memory system.
+
+CORE PRINCIPLE:
+
+JARVIS should learn useful information about ME, my preferences, goals, projects, workflows, instructions, and context over time.
+
+Do NOT hard-code JARVIS around:
+- Visa processing
+- MOHRE
+- Typing centre work
+- Any particular employer
+- Any particular business
+- Forex/trading
+- Web development
+- Any other current activity
+
+Those are only examples of things I may work on.
+
+JARVIS must be able to support completely different future activities without requiring code changes.
+
+MEMORY REQUIREMENTS:
+
+1. Keep the existing NVIDIA Nemotron 3 Ultra + OpenRouter setup exactly as it is.
+
+2. Keep the existing:
+   - Chat interface
+   - Voice input
+   - Voice output
+   - Conversation history
+   - Tool architecture
+   - Existing functionality
+
+3. Create a persistent long-term memory layer that survives:
+   - Page refreshes
+   - Browser restarts
+   - Server restarts
+
+4. Clearly separate:
+   A. Short-term conversation history
+   B. Long-term personal memory
+   C. Project/work context
+   D. Temporary task context
+
+5. JARVIS should understand natural memory commands such as:
+   - "Remember that..."
+   - "Keep this in mind..."
+   - "Save this..."
+   - "Don't forget..."
+   - "From now on..."
+   - "Forget that..."
+   - "Remove this from memory..."
+
+6. Memory should be useful across ANY domain.
+
+For example, today I may tell JARVIS about:
+   - My business
+   - A website project
+   - A client
+   - A learning goal
+   - A financial goal
+   - A software project
+
+Tomorrow I may start:
+   - A completely different business
+   - A new job
+   - A new project
+   - A new course
+   - A new technical field
+
+JARVIS should adapt naturally without being programmed specifically for those areas.
+
+7. Store memories with useful metadata such as:
+   - Memory ID
+   - Memory content
+   - Category/type
+   - Created date
+   - Updated date
+   - Optional project/context association
+   - Importance/relevance
+
+8. Do NOT blindly save every conversation.
+
+Only create long-term memories when:
+   - I explicitly ask JARVIS to remember something, OR
+   - The system determines something is clearly useful as persistent context and the design allows user control over it.
+
+9. Never store:
+   - API keys
+   - Passwords
+   - Authentication tokens
+   - Private credentials
+   - Payment/card secrets
+   - Other sensitive authentication information
+
+10. Add a Memory Management interface where I can:
+   - View memories
+   - Search memories
+   - See memory categories
+   - Edit memories
+   - Delete individual memories
+   - Clear all memories
+
+11. Add memory retrieval.
+
+When answering a new question, JARVIS should retrieve only relevant memories instead of blindly sending the entire memory database to the model.
+
+12. Prevent irrelevant memory from contaminating unrelated conversations.
+
+For example:
+If I am discussing web development, unrelated memories about another project should not automatically dominate the context.
+
+13. Design the memory architecture to be modular.
+
+The AI provider, database, embedding/search system, and memory implementation should be replaceable later without rebuilding JARVIS.
+
+14. Do not hard-code a fixed list of professions, industries, or work types.
+
+Use flexible categories such as:
+- Personal
+- Preference
+- Goal
+- Project
+- Work
+- Business
+- Learning
+- Workflow
+- Important fact
+- Other
+
+These categories should be extendable.
+
+15. Prepare the architecture for future capabilities such as:
+   - Multiple projects
+   - Personal knowledge base
+   - Documents/files
+   - Web research
+   - Gmail
+   - Google Calendar
+   - Google Drive
+   - Notion
+   - Telegram
+   - PC/desktop agent
+   - External tools
+   - Automated workflows
+
+Do NOT implement all of these yet. Just make the architecture capable of supporting them later.
+
+16. Add proper error handling.
+
+If memory storage or retrieval fails, JARVIS should still be able to respond rather than completely failing.
+
+17. Add tests for:
+
+Test A:
+"Remember that I prefer concise answers."
+
+Refresh the application.
+
+Ask:
+"What do you know about how I prefer answers?"
+
+JARVIS should retrieve the memory.
+
+Test B:
+Create a project-related memory.
+
+Ask an unrelated question.
+
+Verify that irrelevant project memory is not unnecessarily injected.
+
+Test C:
+Tell JARVIS to forget the preference.
+
+Ask again.
+
+Verify that the memory has been removed.
+
+18. Do not add Gmail, Drive, Telegram, PC control, paid APIs, or other integrations yet.
+
+19. Do not replace Nemotron.
+
+20. Run typecheck/tests after implementation.
+
+At the end, report:
+- What was implemented
+- Database/storage used
+- How memory retrieval works
+- How memory deletion works
+- Whether memory survives refresh/restart
+- Test results
+- Any limitations or issues
+
+Most importantly:
+
+JARVIS must be designed as MY PERSONAL GENERAL-PURPOSE AI ASSISTANT.
+
+My current job is only one chapter of

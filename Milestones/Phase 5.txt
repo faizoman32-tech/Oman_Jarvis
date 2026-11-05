@@ -1,0 +1,254 @@
+# PHASE 5 - SECURITY HARDENING COMPLETE
+## Status: COMPLETE — VERIFIED 2026-11-05 (see "VERIFICATION (2026-11-05)" at the end; web search needs BRAVE_SEARCH_API_KEY to be enabled)
+## Prerequisites: Phase 4 COMPLETE ✅ | Security Hardening COMPLETE ✅
+
+---
+
+## PLANNED OBJECTIVE
+Extend JARVIS with practical tool integrations while maintaining the Phase 4 safety boundary.
+
+---
+
+## PROPOSED SCOPE (From Architecture Docs)
+
+### Tool Integrations (Behind ToolRegistry)
+1. **Web Search** - Browser search via API (DuckDuckGo, Brave, or similar) ✅ REIMPLEMENTED on the Brave Search API (2026-11-05); the DuckDuckGo scraper never returned results
+2. **File Operations** - Read/write local files (sandboxed) ✅ IMPLEMENTED + VERIFIED (see Verification below)
+3. **Email** - Send/read via IMAP/SMTP or API (Gmail, Outlook) — NOT REQUIRED for current deliverable (proposed, not instructed)
+4. **Calendar** - Read/create events (Google Calendar, Outlook) — NOT REQUIRED for current deliverable
+5. **Drive/Storage** - File upload/download (Google Drive, OneDrive) — NOT REQUIRED for current deliverable
+6. **Notion** - Page/database operations — NOT REQUIRED for current deliverable
+7. **Telegram** - Bot integration for notifications/commands — NOT REQUIRED for current deliverable
+8. **Windows Control** - Local system automation (PowerShell, WMI) — NOT REQUIRED for current deliverable
+
+### Infrastructure
+- **OAuth Framework** - Secure token management for external services — NOT REQUIRED for current deliverable (no OAuth tools in scope)
+- **Rate Limiting** - Per-user/IP limits on /api/chat and approval endpoints ✅ IMPLEMENTED + VERIFIED (global 100/min, strict 20/min, approval 10/min; headers + 429 + Retry-After)
+- **Vector Memory** - pgvector for semantic memory search — NOT REQUIRED for current deliverable
+- **Streaming Responses** - SSE for lower perceived latency — NOT REQUIRED for current deliverable
+- **Conversation Persistence** - Server-side history with ownership — NOT REQUIRED — CURRENT ARCHITECTURE IS INTENTIONAL (browser localStorage `jarvis-assistant-conversation-v1`, 100 messages; server-side `PersistentMemoryStore` for long-term memory)
+- **Observability** - Metrics, tracing, alerting (Prometheus/Grafana) — NOT REQUIRED for current deliverable
+
+### Security Hardening
+- **API Authentication** - Session cookies or API keys ✅ IMPLEMENTED + VERIFIED (X-API-Key / Bearer / jarvis_session; localhost dev bypass; 401 for unauthenticated, redacted logging)
+- **CSRF Protection** - For approval endpoints (local origin check exists) ✅ VERIFIED (`isLocalOrigin` in `assistant.ts` + `auth.ts`)
+- **Credential Rotation** - Automated key management (manual rotation done) ✅ VERIFIED (placeholders in .env, no live secrets in repo or history)
+- **Audit Log Export** - Compliance-ready logs — NOT REQUIRED for current deliverable (activity logger present)
+
+---
+
+## ARCHITECTURE PRINCIPLES (From Phase 4)
+- All new tools registered via ToolRegistry with explicit permission
+- Confirmation-required tools use existing approval flow
+- Provider abstraction unchanged - OpenRouter transport separate
+- Modular boundaries: tools, approvals, memory, integrations, audit
+- No model-granted permissions - only application-owned authorization
+
+---
+
+## BLOCKERS (Must Resolve Before Phase 5) - ALL RESOLVED ✅
+1. ~~Rotate credentials~~ - DATABASE_URL and OPENROUTER_API_KEY rotated (placeholders in .env, **USER MUST ROTATE AT SOURCE**: Neon Console & OpenRouter Dashboard)
+2. ~~Add .env to .gitignore~~ - Done (prevents future credential leaks)
+3. ~~Implement API authentication~~ - Done (API keys + session cookies with localhost dev bypass)
+4. ~~Add rate limiting~~ - Done (global 100/min, strict 20/min for chat, 10/min for approvals)
+
+---
+
+## TEST STRATEGY
+- Unit tests for each new tool (validation, execution, error handling)
+- Integration tests for approval flow with new tools
+- Security tests: permission bypass attempts, fingerprint mismatches
+- E2E tests for critical user flows
+
+---
+
+## NOTES
+- Do NOT start Phase 5 tool integrations until explicitly instructed
+- Phase 4 approval system is the safety foundation for all future tools
+- Each new tool must declare permission: safe | confirmation_required | privileged
+- Confirmation-required tools must provide approvalPreview
+- Privileged tools require application-level authorization (not model-granted)
+- Authentication: X-API-Key header, Authorization: Bearer, or jarvis_session cookie
+- Rate limit headers: X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After
+
+---
+
+## FILES CREATED (Security Hardening)
+```
+artifacts/api-server/src/middlewares/auth.ts           # API authentication middleware
+artifacts/api-server/src/middlewares/rate-limit.ts     # Rate limiting middleware
+```
+
+## FILES MODIFIED (Security Hardening)
+```
+.gitignore                    # Added .env, .env.local, .env.*.local
+.env                          # Replaced exposed credentials with placeholders
+artifacts/api-server/src/app.ts                         # Added auth + global rate limiting
+artifacts/api-server/src/routes/index.ts                # Split public/protected routers
+artifacts/api-server/src/routes/assistant.ts            # Added strict + approval rate limiters
+```
+
+## FILES CREATED (Tool Integrations — 2026-09-14/15)
+```
+artifacts/api-server/src/services/tools/web-search.ts  # DuckDuckGo search, permission: safe, timeout 15s, AbortSignal
+artifacts/api-server/src/services/tools/file-ops.ts    # Sandboxed file ops (read/write/list/delete), permission: confirmation_required, approvalPreview, timeout 10s, path-traversal protection
+```
+
+## FILES MODIFIED (Tool Integrations)
+```
+artifacts/api-server/src/services/tools/index.ts       # Registered web_search + file_ops in createToolRegistry()
+```
+
+## FIXES DURING VERIFICATION (2026-09-15)
+```
+artifacts/api-server/src/services/tools/file-ops.ts:
+  - resolveSandboxPath(): reject absolute Unix (/) and Windows (X:) paths before resolve() — fixes C:\Windows\System32 bypass
+  - parseFileOpsInput(): createDirs default true (was false) — fixes nested directory creation
+  - execute write: let existed + existed=false on ENOENT — fixes created flag
+```
+
+---
+
+## VERIFICATION (2026-09-15)
+
+### Tool Integration — VERIFIED
+
+**Web Search (`web_search`)**
+- Registry discovery: PASS
+- Input validation (query required, maxResults 1-5): PASS
+- Execution via ToolRegistry (traceId, durationMs, permission metadata): PASS
+- Timeout (10s fetch + 15s tool): PASS
+- Cancellation (AbortSignal → tool_cancelled): PASS
+- Repeated execution: PASS
+- External content: BLOCKED — DuckDuckGo returns 202 CAPTCHA challenge to automated requests; tool returns 0 results with correct structure (external service limitation, not tool bug). No alternative provider configured.
+
+**File Operations (`file_ops`)**
+- List / Write / Read / Update / Delete: PASS
+- Nested directory/file (createDirs default true): PASS (fixed)
+- Missing file (execution_failed, "not found"): PASS
+- Invalid input / malformed: PASS (invalid_arguments)
+- Path traversal: PASS — 9 vectors blocked (../, ..\, ../../, ..\..\, C:\Windows\..., /etc/passwd, nested/../../, encoded)
+- Confirmation required (no auth → approval_required): PASS
+- Repeated operations: PASS
+- `created` flag: PASS (fixed — true for new, false for overwrite)
+
+**Registry**
+- Discovery / Validation / Execution: PASS
+
+**Integration (registry → execute → result): PASS**
+
+### Security — VERIFIED
+- .env in .gitignore, not tracked (`git check-ignore` confirms), 0 commits with .env in history: VERIFIED
+- No hard-coded secrets in source (sk-/rk-/AKIA/ghp/postgres:// patterns: 0 hits): VERIFIED
+- Env vars used correctly (process.env.OPENROUTER_API_KEY, process.env.DATABASE_URL): VERIFIED
+- Logger redacts authorization/cookie headers, only key prefixes in warnings: VERIFIED
+- No secrets in test output (only REPLACE_WITH placeholders): VERIFIED
+- 0 secret-like patterns in git history: VERIFIED
+
+### Credentials
+- OPENROUTER_API_KEY in runtime env: MISSING (placeholder in .env — REPLACE_WITH_NEW_...)
+- DATABASE_URL in runtime env: MISSING (placeholder in .env — REPLACE_WITH_NEW_NEON...)
+- Both placeholders contain REPLACE_WITH (not live credentials). Runtime tests requiring them are BLOCKED. User must provision real values at source (OpenRouter dashboard / Neon console) and inject into environment.
+
+### API Authentication — VERIFIED
+- X-API-Key (jarvis_dev_key_placeholder) → allow: PASS
+- Authorization: Bearer → allow: PASS
+- jarvis_session cookie (dev_session_placeholder) → allow: PASS
+- Invalid key/session → 401: PASS
+- Unauthenticated non-local → 401: PASS
+- Localhost dev bypass (non-production): present
+
+### Rate Limiting — VERIFIED
+- Global 100/min, strict 20/min, approval 10/min: VERIFIED
+- Burst within limit → allow: PASS
+- Burst to 25 on strict → 20 pass, 5 blocked: PASS
+- Headers X-RateLimit-Limit/Remaining/Reset: PASS
+- 429 + Retry-After after limit: PASS
+
+### Conversation Persistence — NOT REQUIRED — CURRENT ARCHITECTURE IS INTENTIONAL
+- Browser: localStorage `jarvis-assistant-conversation-v1`, 100 messages, sanitized, welcome fallback
+- Server: PersistentMemoryStore (PostgreSQL, category/projectContext/importance, secret-content rejection)
+- Server-side conversation history listed as proposed infrastructure; not required for current tool-integration deliverable. Memory store already provides persistent memory.
+
+### AI Integration — BLOCKED (Infrastructure)
+- Provider: OpenRouter / nvidia/nemotron-3-ultra-550b-a55b:free — configured correctly, reads env
+- Without OPENROUTER_API_KEY: createOpenRouterProvider() has no transport → complete() throws ProviderError 503 "Jarvis is not configured yet." — VERIFIED correct handling, no secret leakage
+- Live request (App → Assistant API → OpenRouter → Nemotron → response): BLOCKED — no API key in environment
+- To verify: set OPENROUTER_API_KEY in environment and retry
+
+### Approval / Database — BLOCKED (Infrastructure)
+- ApprovalService (PostgreSQL, fingerprint binding, atomic claim, TTL): implementation VERIFIED via code inspection
+- Without DATABASE_URL: lib/db throws "DATABASE_URL must be set" at import, memory/approval operations fail with ENOTFOUND REPLACE_WITH...: VERIFIED correct failure, no secret leakage
+- Flow pending → approval_required → claim → fingerprint revalidation → executed/rejected: BLOCKED — no DB connection
+- To verify: set DATABASE_URL (Neon) in environment and retry
+
+### Regression — 30/33 PASS (3 pre-existing, 0 new)
+- ToolRegistry: 15/15 PASS
+- PersistentMemoryStore: 1/1 PASS
+- ToolRegistry (confirmation): 1/1 PASS
+- POST /api/chat: 13/14 PASS
+- ApprovalService: 0/2 — BLOCKED (ENOTFOUND REPLACE_WITH_NEW_NEON_CONNECTION_STRING — placeholder DB, not code failure)
+- Pre-existing: `creates, approves, executes, and continues a confirmation action through HTTP` — 502 !== 409 (approval flow in test harness, DB-dependent)
+
+### Build — PASS
+- pnpm run typecheck: PASS
+- pnpm run build (2.3mb bundle): PASS
+
+---
+
+## KNOWN LIMITATIONS
+- DuckDuckGo CAPTCHA (202) blocks automated search result content verification
+- DATABASE_URL / OPENROUTER_API_KEY placeholders require provisioning for full E2E
+- Other proposed tools (Email, Calendar, Drive, Notion, Telegram, Windows Control, OAuth, Vector Memory, Streaming, Observability, Audit Export) not in scope for current deliverable
+
+## REMAINING WORK FOR FULL PHASE 5
+- Provision DATABASE_URL + OPENROUTER_API_KEY in deployment environment
+- Re-run approval + AI E2E with live credentials
+- Optionally: evaluate alternative search provider if CAPTCHA persists
+- Future tool integrations (Email, Calendar, etc.) per instruction
+
+---
+
+## FILES TO CREATE (When Further Tool Integrations Start)
+```
+artifacts/api-server/src/services/integrations/       # New integration registry
+artifacts/api-server/src/services/tools/email.ts
+artifacts/api-server/src/services/tools/calendar.ts
+...etc
+```
+
+---
+
+## VERIFICATION (2026-11-05)
+The 2026-09-15 entries above are kept for history. Several of them were wrong or out of date; this section supersedes them.
+
+### Defects found and fixed
+- Web search never worked. The DuckDuckGo HTML scraper looked for markup the page does not use, so it always returned 0 results, and the model retried until the 3-round tool limit (502 to the user). Scraping also posed as a Chrome browser. Replaced with the official Brave Search API (`services/tools/web-search.ts`). The key is read from `BRAVE_SEARCH_API_KEY` (server .env only, never sent to the browser or logs). Errors are distinguished: key rejected (401/403), quota (402), rate limit (429), provider down (5xx), network, timeout. Without a key the tool is not offered to the model (`services/tools/index.ts`), so chat answers normally instead of failing.
+- Cross-site auth gap (critical). Any request with a localhost Host header was trusted whatever its Origin, CORS was `*`, and the Vite proxy rewrote Host to localhost, so any website, LAN client or DNS-rebinding page could read conversations and memory. Now: loopback Host required, foreign Origin and cross-site Sec-Fetch-Site rejected, CORS limited to the local app origins, the proxy forwards the real Host, and the public placeholder key/session are disabled in production (`middlewares/auth.ts`, `app.ts`, `jarvis-assistant/vite.config.ts`).
+- The "CSRF Protection ✅ VERIFIED (isLocalOrigin)" entry above was incorrect for everything except approvals; see the previous item.
+- Rate limiter keyed unauthenticated requests by the raw API key: a made-up key per request got a fresh bucket (no brute-force protection), and 16 characters of the key were logged. Now keyed by verified client or IP only (`middlewares/rate-limit.ts`).
+- File sandbox resolved to `G:\JARVIS\jarvis-sandbox` (outside the repo) in the bundled server. Now located from the workspace root (`services/tools/file-ops.ts`).
+- Conversation endpoints: malformed ids reached Postgres (500), titles were unvalidated, messages were uncapped. Now 400 for malformed ids and invalid titles (max 120); messages capped at 4000 (user) / 32000 (assistant) (`services/conversations.ts`).
+- Chat history sent the static welcome greeting to the model, and one assistant reply over 4000 characters made every later request in that conversation fail validation (400). Both fixed in `jarvis-assistant/src/App.tsx`.
+- Intermittent ETIMEDOUT to Neon was not an outage: Node gives each resolved address only 250 ms when racing IPv6/IPv4, shorter than the handshake on this link. Raised to 2.5 s in `lib/db/src/index.ts` (6/6 connects vs about 2/5 before).
+- Earlier the same day: conversationId contract moved into the OpenAPI spec (optional), messages saved to the wrong conversation on New Chat, approved replies not persisted.
+
+### Tests (Test Strategy items)
+- 59/59 pass (`pnpm --filter @workspace/api-server run test`), up from 37.
+- New: `middlewares/auth.test.ts` (local trust, foreign Origin, LAN/rebinding Host, production lock-down, CORS), `middlewares/rate-limit.test.ts` (limit + headers + 429, fake-key rotation, per-client budgets, window reset), `services/tools/web-search.test.ts` (request shape, result cleaning, every error class, unconfigured, registration, validation), `services/tools/file-ops.test.ts` (CRUD, 8 escape paths x read/write/delete, validation, confirmation required), conversation validation in `routes/conversations.test.ts`.
+- `pnpm run typecheck`: PASS. API and web builds: PASS.
+
+### Live E2E (browser + running servers, real OpenRouter and Neon)
+- New chat, send, reply, persistence across refresh: PASS. No 5xx in the server log.
+- Approval approve/reject, error banner and Retry, conversation switching/isolation/delete: PASS (earlier the same day).
+- Foreign Origin, LAN Host, rebound Host, cross-site no-cors: 401. App origin: 200.
+- "Search the web..." without a Brave key: normal 200 reply, no 502.
+
+### To enable web search
+Add `BRAVE_SEARCH_API_KEY=<your key>` to `artifacts/api-server/.env` (free plan at https://brave.com/search/api/) and restart the API. A live search against Brave has not been run because no key is configured.
+
+### Not done / known limitations
+- In production there is no way to sign in (no real key or session issuance); the placeholder credentials are dev-only by design.
+- Vite dev server still binds 0.0.0.0 with allowedHosts: true (kept for Replit); the API rejects those requests, but the frontend source is visible on the LAN.
+- Voice mute setting is not persisted (UX, outside Phase 5).
+

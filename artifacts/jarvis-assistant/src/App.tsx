@@ -1,23 +1,39 @@
 import { useEffect, useRef, useState } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useSendAssistantMessage } from '@workspace/api-client-react';
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import {
+  useClearMemories,
+  approveAssistantAction,
+  useCreateMemory,
+  useDeleteMemory,
+  useListMemories,
+  useSendAssistantMessage,
+  rejectAssistantAction,
+  useUpdateMemory,
+  type MemoryResponse,
+} from '@workspace/api-client-react';
 import {
   ArrowUp,
+  Brain,
   Check,
   ChevronDown,
   Copy,
+  Edit3,
   Headphones,
   Keyboard,
   Mic,
   MicOff,
   Plus,
   RotateCcw,
+  Save,
+  Search,
   Sparkles,
+  Trash2,
   Volume2,
   VolumeX,
   Wifi,
   X,
 } from 'lucide-react';
+import { customFetch } from '../../../lib/api-client-react/src/custom-fetch';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -40,7 +56,30 @@ type ChatMessage = {
   timestamp: string;
 };
 
+type ConversationSummary = {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type ConversationDetail = {
+  conversation: ConversationSummary;
+  messages: Array<{
+    id: string;
+    role: MessageRole;
+    content: string;
+    createdAt: string;
+  }>;
+};
+
+type LegacyMigrationProgress = {
+  conversationId: string;
+  nextMessageIndex: number;
+};
+
 type AssistantStatus = 'online' | 'thinking' | 'speaking' | 'error';
+type PendingApproval = { id: string; toolName: string; title: string; summary: string; expiresAt: string; conversationId?: string };
 
 type RecognitionResult = {
   [index: number]: {
@@ -75,16 +114,44 @@ const now = () =>
     new Date(),
   );
 
-const welcomeMessage: ChatMessage = {
+const CONVERSATIONS_API = '/api/conversations';
+const MESSAGES_API = (conversationId: string) => `/api/conversations/${conversationId}/messages`;
+
+export const welcomeMessage: ChatMessage = {
   id: 'welcome',
   role: 'assistant',
   content:
-    'Good morning, Faiz. I’m online and ready to keep the typing centre moving. Tell me what needs attention — a document, a customer message, a follow-up, or a quick decision.',
+    'Good morning, Faiz. I’m online and ready to help you think, plan, create, and get things done. Tell me what needs attention — a decision, a message, a project, or a quick question.',
   timestamp: now(),
 };
 
 const CONVERSATION_STORAGE_KEY = 'jarvis-assistant-conversation-v1';
+const ACTIVE_CONVERSATION_STORAGE_KEY = 'jarvis-assistant-active-conversation-v1';
+const CONVERSATION_MIGRATION_STORAGE_KEY = 'jarvis-assistant-conversation-migration-v1';
 const MAX_STORED_MESSAGES = 100;
+
+function getLegacyMigrationProgress(): LegacyMigrationProgress | null {
+  if (typeof window === 'undefined') return null;
+  const raw = window.localStorage.getItem(CONVERSATION_MIGRATION_STORAGE_KEY);
+  if (!raw || raw === 'complete') return null;
+
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (
+      value &&
+      typeof value === 'object' &&
+      typeof (value as { conversationId?: unknown }).conversationId === 'string' &&
+      typeof (value as { nextMessageIndex?: unknown }).nextMessageIndex === 'number' &&
+      Number.isInteger((value as { nextMessageIndex: number }).nextMessageIndex) &&
+      (value as { nextMessageIndex: number }).nextMessageIndex >= 0
+    ) {
+      return value as LegacyMigrationProgress;
+    }
+  } catch {
+    // A malformed legacy marker is treated as an unfinished migration.
+  }
+  return null;
+}
 
 function loadPersistedMessages(): ChatMessage[] {
   if (typeof window === 'undefined') return [welcomeMessage];
@@ -127,7 +194,7 @@ function getAssistantErrorMessage(error: unknown): string {
     }
   }
 
-  return 'Jarvis could not reach DeepSeek. Please try again.';
+  return 'Jarvis could not complete that request. Please try again.';
 }
 
 const languages: Record<
@@ -138,11 +205,69 @@ const languages: Record<
   ml: { label: 'Malayalam', native: 'മലയാളം', speech: 'ml-IN' },
 };
 
+function findSuitableVoice(
+  voices: SpeechSynthesisVoice[],
+  language: Language,
+): SpeechSynthesisVoice | undefined {
+  const preferredLanguage = languages[language].speech.toLocaleLowerCase();
+  const languagePrefix = `${language}-`;
+
+  return (
+    voices.find((voice) => voice.lang.toLocaleLowerCase() === preferredLanguage) ??
+    voices.find((voice) =>
+      voice.lang.toLocaleLowerCase().startsWith(languagePrefix),
+    )
+  );
+}
+
+function recognitionErrorMessage(error: string): {
+  message: string;
+  isExpected: boolean;
+} {
+  switch (error) {
+    case 'not-allowed':
+      return { message: 'Microphone permission was denied. Allow microphone access and try again.', isExpected: false };
+    case 'service-not-allowed':
+      return { message: 'Speech recognition service is not available in this browser.', isExpected: false };
+    case 'audio-capture':
+      return { message: 'No microphone was found or it is unavailable.', isExpected: false };
+    case 'network':
+      return { message: 'Speech recognition needs a network connection. Check your connection and try again.', isExpected: false };
+    case 'no-speech':
+      return { message: 'No speech was detected. Try again.', isExpected: true };
+    case 'aborted':
+      return { message: 'Listening stopped.', isExpected: true };
+    default:
+      return { message: 'Voice input could not continue. Try again, or type your request.', isExpected: false };
+  }
+}
+
 const starterPrompts = [
   { label: 'Today’s priorities', prompt: 'What should I focus on first today?' },
-  { label: 'Customer follow-up', prompt: 'Draft a polite follow-up for a pending customer.' },
+  { label: 'Follow-up message', prompt: 'Draft a polite follow-up for something still pending.' },
   { label: 'Malayalam help', prompt: 'ഒരു ഉപഭോക്താവിന് അയക്കാൻ ഒരു ചെറിയ സന്ദേശം തയ്യാറാക്കൂ.' },
 ];
+
+const memoryCategories = [
+  'Personal',
+  'Preference',
+  'Goal',
+  'Project',
+  'Work',
+  'Business',
+  'Learning',
+  'Workflow',
+  'Important fact',
+  'Other',
+];
+
+type MemoryDraft = {
+  id?: string;
+  content: string;
+  category: string;
+  projectContext: string;
+  importance: number;
+};
 
 function AppLogo({ compact = false }: { compact?: boolean }) {
   return (
@@ -279,21 +404,517 @@ function ListeningOrb({ onStop }: { onStop: () => void }) {
   );
 }
 
+function MemoryPanel({
+  onClose,
+  onNotice,
+}: {
+  onClose: () => void;
+  onNotice: (message: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('all');
+  const [draft, setDraft] = useState<MemoryDraft | null>(null);
+  const memoryQuery = useListMemories({
+    query: search.trim() || undefined,
+    category: category === 'all' ? undefined : category,
+  });
+  const createMemory = useCreateMemory();
+  const updateMemory = useUpdateMemory();
+  const deleteMemory = useDeleteMemory();
+  const clearMemories = useClearMemories();
+  const memories = memoryQuery.data ?? [];
+  const categories = Array.from(
+    new Set([...memoryCategories, ...memories.map((memory) => memory.category)]),
+  );
+  const mutationPending =
+    createMemory.isPending ||
+    updateMemory.isPending ||
+    deleteMemory.isPending ||
+    clearMemories.isPending;
+
+  const refreshMemories = () => {
+    void queryClient.invalidateQueries({ queryKey: ['/api/memory'] });
+  };
+
+  const startCreate = () => {
+    setDraft({
+      content: '',
+      category: 'Other',
+      projectContext: '',
+      importance: 3,
+    });
+  };
+
+  const startEdit = (memory: MemoryResponse) => {
+    setDraft({
+      id: memory.id,
+      content: memory.content,
+      category: memory.category,
+      projectContext: memory.projectContext ?? '',
+      importance: memory.importance,
+    });
+  };
+
+  const saveDraft = () => {
+    if (!draft?.content.trim() || !draft.category.trim() || mutationPending) return;
+
+    const data = {
+      content: draft.content.trim(),
+      category: draft.category.trim(),
+      projectContext: draft.projectContext.trim() || null,
+      importance: draft.importance,
+    };
+
+    if (draft.id) {
+      updateMemory.mutate(
+        { id: draft.id, data },
+        {
+          onSuccess: () => {
+            setDraft(null);
+            refreshMemories();
+            onNotice('Memory updated.');
+          },
+        },
+      );
+    } else {
+      createMemory.mutate(
+        { data },
+        {
+          onSuccess: () => {
+            setDraft(null);
+            refreshMemories();
+            onNotice('Memory saved.');
+          },
+        },
+      );
+    }
+  };
+
+  const removeMemory = (memory: MemoryResponse) => {
+    if (
+      mutationPending ||
+      !window.confirm('Remove this memory? This cannot be undone.')
+    ) {
+      return;
+    }
+
+    deleteMemory.mutate(
+      { id: memory.id },
+      {
+        onSuccess: () => {
+          refreshMemories();
+          onNotice('Memory removed.');
+        },
+      },
+    );
+  };
+
+  const clearAll = () => {
+    if (
+      mutationPending ||
+      memories.length === 0 ||
+      !window.confirm('Clear every saved memory? This cannot be undone.')
+    ) {
+      return;
+    }
+
+    clearMemories.mutate(undefined, {
+      onSuccess: () => {
+        setDraft(null);
+        refreshMemories();
+        onNotice('All memories cleared.');
+      },
+    });
+  };
+
+  const mutationError =
+    createMemory.error ||
+    updateMemory.error ||
+    deleteMemory.error ||
+    clearMemories.error;
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex justify-end bg-[hsl(218_28%_8%/0.5)] backdrop-blur-[2px]"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      role="presentation"
+    >
+      <section
+        className="flex h-full w-full max-w-[520px] flex-col border-l border-[hsl(var(--border)/0.8)] bg-[hsl(var(--background))] shadow-[-20px_0_60px_hsl(218_28%_8%_/_0.2)]"
+        aria-label="Long-term memory"
+        data-testid="panel-memory"
+      >
+        <header className="flex items-start justify-between border-b border-[hsl(var(--border)/0.75)] px-5 py-5 sm:px-7">
+          <div>
+            <div className="mb-2 flex items-center gap-2 font-mono text-[9px] uppercase tracking-[0.18em] text-[hsl(var(--muted-foreground))]">
+              <Brain size={12} className="text-[hsl(var(--primary))]" />
+              long-term memory
+            </div>
+            <h2 className="font-serif text-2xl font-bold tracking-[-0.04em]">
+              What Jarvis keeps in mind
+            </h2>
+            <p className="mt-1.5 max-w-[360px] text-[12px] leading-relaxed text-[hsl(var(--muted-foreground))]">
+              Only explicit memories are saved. They stay separate from your chat history.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full p-2 text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--foreground))]"
+            aria-label="Close memory panel"
+            data-testid="button-close-memory"
+          >
+            <X size={17} />
+          </button>
+        </header>
+
+        <div className="flex items-center gap-2 border-b border-[hsl(var(--border)/0.55)] px-5 py-3 sm:px-7">
+          <div className="relative flex-1">
+            <Search
+              size={13}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[hsl(var(--muted-foreground))]"
+            />
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search memories..."
+              className="h-9 w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card)/0.55)] pl-8 pr-3 text-[12px] outline-none transition-colors placeholder:text-[hsl(var(--muted-foreground)/0.7)] focus:border-[hsl(var(--primary)/0.65)]"
+              aria-label="Search memories"
+              data-testid="input-memory-search"
+            />
+          </div>
+          <select
+            value={category}
+            onChange={(event) => setCategory(event.target.value)}
+            className="h-9 max-w-[130px] rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card)/0.55)] px-2 text-[11px] outline-none focus:border-[hsl(var(--primary)/0.65)]"
+            aria-label="Filter memories by category"
+            data-testid="select-memory-category"
+          >
+            <option value="all">all categories</option>
+            {categories.map((item) => (
+              <option key={item} value={item}>
+                {item}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex items-center justify-between px-5 py-3 sm:px-7">
+          <span className="font-mono text-[9px] uppercase tracking-[0.13em] text-[hsl(var(--muted-foreground))]">
+            {memoryQuery.isPending ? 'loading' : `${memories.length} saved`}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={clearAll}
+              disabled={mutationPending || memories.length === 0}
+              className="rounded-full px-2.5 py-1.5 text-[10px] font-bold text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--destructive)/0.08)] hover:text-[hsl(var(--destructive))] disabled:cursor-not-allowed disabled:opacity-40"
+              data-testid="button-clear-memories"
+            >
+              clear all
+            </button>
+            <button
+              type="button"
+              onClick={startCreate}
+              disabled={mutationPending}
+              className="rounded-full bg-[hsl(var(--primary))] px-3 py-1.5 text-[10px] font-bold text-[hsl(var(--primary-foreground))] shadow-[0_6px_16px_hsl(183_91%_45%_/_0.2)] transition-transform hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50"
+              data-testid="button-add-memory"
+            >
+              add memory
+            </button>
+          </div>
+        </div>
+
+        {draft && (
+          <div className="mx-5 mb-3 rounded-[15px] border border-[hsl(var(--primary)/0.3)] bg-[hsl(var(--primary)/0.06)] p-3.5 sm:mx-7">
+            <div className="mb-2 flex items-center justify-between">
+              <p className="font-mono text-[9px] uppercase tracking-[0.15em] text-[hsl(var(--primary))]">
+                {draft.id ? 'edit memory' : 'new memory'}
+              </p>
+              <button
+                type="button"
+                onClick={() => setDraft(null)}
+                className="text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
+                aria-label="Cancel memory edit"
+              >
+                <X size={13} />
+              </button>
+            </div>
+            <textarea
+              value={draft.content}
+              onChange={(event) =>
+                setDraft((current) =>
+                  current ? { ...current, content: event.target.value } : current,
+                )
+              }
+              placeholder="Write one useful fact, preference, goal, or instruction..."
+              rows={3}
+              className="w-full resize-none rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background)/0.7)] px-3 py-2 text-[12px] leading-relaxed outline-none focus:border-[hsl(var(--primary)/0.65)]"
+              aria-label="Memory content"
+              data-testid="input-memory-content"
+            />
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <input
+                value={draft.category}
+                onChange={(event) =>
+                  setDraft((current) =>
+                    current ? { ...current, category: event.target.value } : current,
+                  )
+                }
+                placeholder="Category"
+                className="h-8 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background)/0.7)] px-2.5 text-[11px] outline-none focus:border-[hsl(var(--primary)/0.65)]"
+                aria-label="Memory category"
+                data-testid="input-memory-category"
+              />
+              <input
+                value={draft.projectContext}
+                onChange={(event) =>
+                  setDraft((current) =>
+                    current
+                      ? { ...current, projectContext: event.target.value }
+                      : current,
+                  )
+                }
+                placeholder="Project or context (optional)"
+                className="h-8 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background)/0.7)] px-2.5 text-[11px] outline-none focus:border-[hsl(var(--primary)/0.65)]"
+                aria-label="Memory project or context"
+                data-testid="input-memory-context"
+              />
+            </div>
+            <div className="mt-2 flex items-center justify-between gap-3">
+              <label className="flex items-center gap-2 font-mono text-[9px] uppercase tracking-[0.1em] text-[hsl(var(--muted-foreground))]">
+                importance
+                <select
+                  value={draft.importance}
+                  onChange={(event) =>
+                    setDraft((current) =>
+                      current
+                        ? { ...current, importance: Number(event.target.value) }
+                        : current,
+                    )
+                  }
+                  className="h-7 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background)/0.7)] px-1.5 text-[10px] outline-none"
+                  aria-label="Memory importance"
+                >
+                  {[1, 2, 3, 4, 5].map((value) => (
+                    <option key={value} value={value}>
+                      {value}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={saveDraft}
+                disabled={!draft.content.trim() || !draft.category.trim() || mutationPending}
+                className="flex items-center gap-1.5 rounded-full bg-[hsl(var(--secondary))] px-3 py-1.5 text-[10px] font-bold text-[hsl(var(--secondary-foreground))] transition-colors hover:bg-[hsl(var(--secondary)/0.8)] disabled:cursor-not-allowed disabled:opacity-45"
+                data-testid="button-save-memory"
+              >
+                <Save size={11} />
+                save
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6 sm:px-7">
+          {memoryQuery.isError && (
+            <div className="rounded-[13px] border border-[hsl(var(--destructive)/0.25)] bg-[hsl(var(--destructive)/0.07)] px-3 py-3 text-[11px] leading-relaxed">
+              {getAssistantErrorMessage(memoryQuery.error)}
+            </div>
+          )}
+          {mutationError && (
+            <div className="mb-3 rounded-[13px] border border-[hsl(var(--destructive)/0.25)] bg-[hsl(var(--destructive)/0.07)] px-3 py-3 text-[11px] leading-relaxed">
+              {getAssistantErrorMessage(mutationError)}
+            </div>
+          )}
+          {!memoryQuery.isPending && !memoryQuery.isError && memories.length === 0 && (
+            <div className="grid min-h-[220px] place-items-center rounded-[15px] border border-dashed border-[hsl(var(--border))] px-8 text-center">
+              <div>
+                <Brain size={22} className="mx-auto mb-3 text-[hsl(var(--primary)/0.7)]" />
+                <p className="text-[13px] font-semibold">
+                  {search || category !== 'all' ? 'No matching memories' : 'Nothing saved yet'}
+                </p>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-[hsl(var(--muted-foreground))]">
+                  {search || category !== 'all'
+                    ? 'Try a different search or category.'
+                    : 'Ask Jarvis to remember something, or add one here.'}
+                </p>
+              </div>
+            </div>
+          )}
+          <div className="space-y-2.5">
+            {memories.map((memory) => (
+              <article
+                key={memory.id}
+                className="rounded-[15px] border border-[hsl(var(--border)/0.8)] bg-[hsl(var(--card)/0.68)] p-3.5 transition-colors hover:border-[hsl(var(--primary)/0.35)]"
+                data-testid={`memory-${memory.id}`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <span className="rounded-full bg-[hsl(var(--primary)/0.1)] px-2 py-1 font-mono text-[8px] uppercase tracking-[0.11em] text-[hsl(var(--primary))]">
+                    {memory.category}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => startEdit(memory)}
+                      className="rounded-md p-1.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--foreground))]"
+                      aria-label="Edit memory"
+                      data-testid={`button-edit-memory-${memory.id}`}
+                    >
+                      <Edit3 size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeMemory(memory)}
+                      className="rounded-md p-1.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--destructive)/0.1)] hover:text-[hsl(var(--destructive))]"
+                      aria-label="Delete memory"
+                      data-testid={`button-delete-memory-${memory.id}`}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                </div>
+                <p className="mt-2 text-[12px] leading-relaxed">{memory.content}</p>
+                <div className="mt-3 flex items-center justify-between gap-2 font-mono text-[8px] uppercase tracking-[0.1em] text-[hsl(var(--muted-foreground))]">
+                  <span className="truncate">
+                    {memory.projectContext ? `${memory.projectContext} · ` : ''}
+                    updated {new Date(memory.updatedAt).toLocaleDateString()}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1">
+                    <span>weight</span>
+                    <span className="flex gap-0.5">
+                      {[1, 2, 3, 4, 5].map((value) => (
+                        <span
+                          key={value}
+                          className={`size-1 rounded-full ${
+                            value <= memory.importance
+                              ? 'bg-[hsl(var(--primary))]'
+                              : 'bg-[hsl(var(--border))]'
+                          }`}
+                        />
+                      ))}
+                    </span>
+                  </span>
+                </div>
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function Home() {
   const [messages, setMessages] = useState<ChatMessage[]>(loadPersistedMessages);
   const [draft, setDraft] = useState('');
   const [language, setLanguage] = useState<Language>('en');
+  const [activeConversationId, setActiveConversationId] = useState<string | undefined>(undefined);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [voiceOutput, setVoiceOutput] = useState(true);
   const [listening, setListening] = useState(false);
   const [notice, setNotice] = useState('');
   const [assistantStatus, setAssistantStatus] = useState<AssistantStatus>('online');
+  const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
+  const [approvalBusy, setApprovalBusy] = useState(false);
   const lastMessageRef = useRef('');
+  const activeConversationIdRef = useRef<string | undefined>(undefined);
   const sendingRef = useRef(false);
+  const loadingConversationRef = useRef(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const recognitionRef = useRef<RecognitionInstance | null>(null);
+  const recognitionSessionRef = useRef(0);
   const voiceBaseDraftRef = useRef('');
   const speechRunRef = useRef(0);
+  const [availableVoiceLanguages, setAvailableVoiceLanguages] = useState<Language[]>([]);
   const sendAssistantMessage = useSendAssistantMessage();
+
+  const fetchConversations = async (): Promise<ConversationSummary[]> => {
+    const response = await customFetch<ConversationSummary[]>(CONVERSATIONS_API, { method: 'GET' });
+    const sorted = [...response].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    setConversations(sorted);
+    return sorted;
+  };
+
+  // Updates the ref synchronously so in-flight sends never read a stale conversation id.
+  const selectConversation = (conversationId: string | undefined) => {
+    activeConversationIdRef.current = conversationId;
+    setActiveConversationId(conversationId);
+    if (conversationId) window.localStorage.setItem(ACTIVE_CONVERSATION_STORAGE_KEY, conversationId);
+    else window.localStorage.removeItem(ACTIVE_CONVERSATION_STORAGE_KEY);
+  };
+
+  const createConversationApi = async (title = 'New conversation'): Promise<ConversationSummary> => {
+    const conversation = await customFetch<ConversationSummary>(CONVERSATIONS_API, {
+      method: 'POST',
+      body: JSON.stringify({ title }),
+    });
+    setConversations((current) => [conversation, ...current]);
+    selectConversation(conversation.id);
+    return conversation;
+  };
+
+  const persistMessage = async (conversationId: string, message: ChatMessage): Promise<void> => {
+    await customFetch(MESSAGES_API(conversationId), {
+      method: 'POST',
+      body: JSON.stringify({ role: message.role, content: message.content }),
+    });
+  };
+
+  const fetchConversation = async (conversationId: string): Promise<ConversationDetail> =>
+    customFetch<ConversationDetail>(`${CONVERSATIONS_API}/${conversationId}`, { method: 'GET' });
+
+  const loadConversation = async (conversationId: string): Promise<void> => {
+    loadingConversationRef.current = true;
+    try {
+      const response = await fetchConversation(conversationId);
+      setMessages(response.messages.length > 0
+        ? response.messages.map((message) => ({
+            id: message.id,
+            role: message.role,
+            content: message.content,
+            timestamp: new Date(message.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+          }))
+        : [{ ...welcomeMessage, id: `welcome-${conversationId}`, timestamp: now() }]);
+      selectConversation(conversationId);
+    } finally {
+      loadingConversationRef.current = false;
+    }
+  };
+
+  const createConversationForMessage = async (message: string): Promise<string> => {
+    const currentId = activeConversationIdRef.current;
+    if (currentId) return currentId;
+    const title = message.slice(0, 60) || 'New conversation';
+    const conversation = await createConversationApi(title);
+    return conversation.id;
+  };
+
+  const deleteConversation = async (conversationId: string) => {
+    if (!window.confirm('Delete this conversation and all of its messages? This cannot be undone.')) return;
+
+    try {
+      await customFetch(`${CONVERSATIONS_API}/${conversationId}`, { method: 'DELETE' });
+      const remaining = conversations.filter((conversation) => conversation.id !== conversationId);
+      setConversations(remaining);
+
+      if (activeConversationIdRef.current === conversationId) {
+        if (remaining[0]) {
+          await loadConversation(remaining[0].id);
+        } else {
+          selectConversation(undefined);
+          setMessages([{ ...welcomeMessage, id: `welcome-${Date.now()}`, timestamp: now() }]);
+        }
+      }
+      setNotice('Conversation deleted.');
+    } catch {
+      setNotice('Conversation could not be deleted. Please try again.');
+    }
+  };
 
   const speechWindow =
     typeof window !== 'undefined' ? (window as SpeechWindow) : null;
@@ -303,20 +924,43 @@ function Home() {
   const speechAvailable =
     typeof window !== 'undefined' && 'speechSynthesis' in window;
 
-  const speak = (content: string) => {
+  const stopListening = () => {
+    recognitionSessionRef.current += 1;
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+    setListening(false);
+
+    try {
+      recognition?.stop();
+    } catch {
+      recognition?.abort?.();
+    }
+  };
+
+  const cancelSpeech = () => {
+    speechRunRef.current += 1;
+    window.speechSynthesis?.cancel();
+    setAssistantStatus((current) => current === 'speaking' ? 'online' : current);
+  };
+
+  const speak = (content: string, replyLanguage: Language) => {
     if (!speechAvailable) {
       setAssistantStatus('error');
       setNotice('Speech output is not available in this browser.');
       return;
     }
 
-    const speechRun = speechRunRef.current + 1;
-    speechRunRef.current = speechRun;
+    stopListening();
+    cancelSpeech();
+    const speechRun = speechRunRef.current;
+    const suitableVoice = findSuitableVoice(window.speechSynthesis.getVoices(), replyLanguage);
     setAssistantStatus('speaking');
-    window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(content);
-    utterance.lang = languages[language].speech;
-    utterance.rate = language === 'ml' ? 0.92 : 0.97;
+    utterance.lang = languages[replyLanguage].speech;
+    utterance.rate = replyLanguage === 'ml' ? 0.92 : 0.97;
+    utterance.pitch = 1;
+    utterance.volume = 1;
+    if (suitableVoice) utterance.voice = suitableVoice;
     utterance.onstart = () => {
       if (speechRun === speechRunRef.current) setAssistantStatus('speaking');
     };
@@ -333,32 +977,27 @@ function Home() {
     window.speechSynthesis.speak(utterance);
   };
 
-  const stopListening = () => {
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      recognitionRef.current?.abort?.();
-    }
-    recognitionRef.current = null;
-    setListening(false);
-  };
-
   const startListening = () => {
     if (!recognitionAvailable || !SpeechRecognition) {
       setNotice('Voice input is not supported here. You can still type to me.');
       return;
     }
-    if (listening) {
+    if (recognitionRef.current || listening) {
       stopListening();
       return;
     }
 
     const recognition = new SpeechRecognition();
+    const sessionId = recognitionSessionRef.current + 1;
+    recognitionSessionRef.current = sessionId;
+    const isCurrentSession = () =>
+      recognitionSessionRef.current === sessionId && recognitionRef.current === recognition;
     recognition.lang = languages[language].speech;
     recognition.continuous = false;
     recognition.interimResults = true;
     voiceBaseDraftRef.current = draft.trim();
     recognition.onresult = (event) => {
+      if (!isCurrentSession()) return;
       let finalTranscript = '';
       let interimTranscript = '';
 
@@ -381,14 +1020,19 @@ function Home() {
       );
     };
     recognition.onerror = (event) => {
+      if (!isCurrentSession()) return;
       setListening(false);
       recognitionRef.current = null;
-      if (event.error !== 'aborted' && event.error !== 'no-speech') {
+      const failure = recognitionErrorMessage(event.error);
+      setNotice(failure.message);
+      if (failure.isExpected) {
+        setAssistantStatus('online');
+      } else {
         setAssistantStatus('error');
-        setNotice('I couldn’t catch that. Try again, or type your request.');
       }
     };
     recognition.onend = () => {
+      if (!isCurrentSession()) return;
       recognitionRef.current = null;
       setListening(false);
     };
@@ -399,6 +1043,8 @@ function Home() {
     try {
       recognition.start();
     } catch {
+      if (!isCurrentSession()) return;
+      recognitionSessionRef.current += 1;
       recognitionRef.current = null;
       setListening(false);
       setAssistantStatus('error');
@@ -406,24 +1052,44 @@ function Home() {
     }
   };
 
-  const handleSend = (rawMessage: string, appendUser = true) => {
+const handleSend = async (rawMessage: string, appendUser = true) => {
     const message = rawMessage.trim();
-    if (!message || sendAssistantMessage.isPending || sendingRef.current) return;
+    if (!message || sendingRef.current || loadingConversationRef.current) return;
 
     sendingRef.current = true;
     setNotice('');
     setAssistantStatus('thinking');
     lastMessageRef.current = message;
-    const history = messages.slice(-20).map(({ role, content }) => ({ role, content }));
-    if (appendUser) {
-      setMessages((current) => [
-        ...current,
-        { id: `user-${Date.now()}`, role: 'user', content: message, timestamp: now() },
-      ]);
+    const requestLanguage = language;
+    // The static greeting is UI only, not conversation context. Each history item is
+    // capped at the API's 4000-character limit so one long reply cannot make every
+    // later request in the conversation fail validation.
+    const history = messages
+      .filter(({ id, content }) => !id.startsWith('welcome') && content.trim().length > 0)
+      .slice(-20)
+      .map(({ role, content }) => ({ role, content: content.slice(0, 4000) }));
+    const userMessage: ChatMessage = {
+      id: `user-${Date.now()}`,
+      role: 'user',
+      content: message,
+      timestamp: now(),
+    };
+    let conversationId: string;
+    try {
+      conversationId = await createConversationForMessage(message);
+      if (appendUser) await persistMessage(conversationId, userMessage);
+    } catch {
+      sendingRef.current = false;
+      setAssistantStatus('error');
+      setNotice('Conversation could not be saved. Please try again.');
+      return;
+    }
+    if (appendUser && activeConversationIdRef.current === conversationId) {
+      setMessages((current) => [...current, userMessage]);
     }
     setDraft('');
     sendAssistantMessage.mutate(
-      { data: { message, history } },
+      { data: { conversationId, message, history } },
       {
         onSuccess: (response) => {
           sendingRef.current = false;
@@ -433,18 +1099,116 @@ function Home() {
             content: response.reply,
             timestamp: now(),
           };
-          setMessages((current) => [...current, assistantMessage]);
-          if (voiceOutput) speak(response.reply);
+          void persistMessage(conversationId, assistantMessage).catch(() => {
+            setNotice('Jarvis replied, but the reply could not be saved.');
+          });
+          if (activeConversationIdRef.current === conversationId) {
+            setMessages((current) => [...current, assistantMessage]);
+          }
+          if (voiceOutput) speak(response.reply, requestLanguage);
           else setAssistantStatus('online');
         },
         onError: (error) => {
           sendingRef.current = false;
+          const approval = (error as { data?: { approval?: PendingApproval } })?.data?.approval;
+          if (approval) {
+            sendAssistantMessage.reset();
+            setPendingApproval({ ...approval, conversationId });
+            setAssistantStatus('online');
+            setNotice('Jarvis needs your approval before continuing.');
+            return;
+          }
           setAssistantStatus('error');
+          console.error('Assistant API error:', error);
           setNotice(getAssistantErrorMessage(error));
         },
       },
     );
   };
+
+  const decideApproval = async (decision: 'approve' | 'reject') => {
+    if (!pendingApproval || approvalBusy) return;
+    setApprovalBusy(true);
+    try {
+      const payload = decision === 'approve'
+        ? await approveAssistantAction(pendingApproval.id)
+        : await rejectAssistantAction(pendingApproval.id);
+      const approvedPayload = payload as { reply?: string };
+      const reply = approvedPayload.reply;
+      if (decision === 'approve' && reply) {
+        const assistantMessage: ChatMessage = { id: `assistant-${Date.now()}`, role: 'assistant', content: reply, timestamp: now() };
+        const approvalConversationId = pendingApproval.conversationId;
+        if (approvalConversationId) {
+          void persistMessage(approvalConversationId, assistantMessage).catch(() => {
+            setNotice('Jarvis replied, but the reply could not be saved.');
+          });
+        }
+        if (!approvalConversationId || activeConversationIdRef.current === approvalConversationId) {
+          setMessages((current) => [...current, assistantMessage]);
+        }
+        if (voiceOutput) speak(reply, language);
+      }
+      setPendingApproval(null);
+      setNotice(decision === 'approve' ? 'Approved and completed.' : 'Action rejected.');
+      setAssistantStatus('online');
+    } catch (error) {
+      setAssistantStatus('error');
+      setNotice(error instanceof Error ? error.message : 'Approval could not be completed.');
+    } finally { setApprovalBusy(false); }
+  };
+
+  const startDevelopmentApprovalTest = async () => {
+    if (!import.meta.env.DEV || approvalBusy || pendingApproval) return;
+
+    setApprovalBusy(true);
+    setAssistantStatus('thinking');
+    setNotice('');
+    try {
+      const response = await fetch('/api/development/approval-test', {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+      });
+      const payload = (await response.json()) as {
+        approval?: PendingApproval;
+        error?: string;
+      };
+
+      if (response.status !== 409 || !payload.approval) {
+        throw new Error(payload.error || 'Development approval test could not start.');
+      }
+
+      setPendingApproval(payload.approval);
+      setAssistantStatus('online');
+      setNotice('Development confirmation test is awaiting your approval.');
+    } catch (error) {
+      setAssistantStatus('error');
+      setNotice(error instanceof Error ? error.message : 'Development approval test could not start.');
+    } finally {
+      setApprovalBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!speechAvailable) {
+      setAvailableVoiceLanguages([]);
+      return;
+    }
+
+    const refreshAvailableVoices = () => {
+      const voices = window.speechSynthesis.getVoices();
+      setAvailableVoiceLanguages(
+        (Object.keys(languages) as Language[]).filter((voiceLanguage) =>
+          Boolean(findSuitableVoice(voices, voiceLanguage)),
+        ),
+      );
+    };
+
+    refreshAvailableVoices();
+    window.speechSynthesis.addEventListener('voiceschanged', refreshAvailableVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener('voiceschanged', refreshAvailableVoices);
+    };
+  }, [speechAvailable]);
 
   useEffect(() => {
     try {
@@ -458,12 +1222,65 @@ function Home() {
   }, [messages]);
 
   useEffect(() => {
-    return () => {
-      recognitionRef.current?.stop();
-      speechRunRef.current += 1;
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
+    activeConversationIdRef.current = activeConversationId;
+  }, [activeConversationId]);
+
+  useEffect(() => {
+    const initializeConversations = async () => {
+      try {
+        const available = await fetchConversations();
+        const selectedId = window.localStorage.getItem(ACTIVE_CONVERSATION_STORAGE_KEY);
+        if (selectedId && available.some((conversation) => conversation.id === selectedId)) {
+          await loadConversation(selectedId);
+          return;
+        }
+
+        const storedMessages = loadPersistedMessages().filter(
+          (message) => !(message.role === 'assistant' && message.content === welcomeMessage.content),
+        );
+        const migrationComplete = window.localStorage.getItem(CONVERSATION_MIGRATION_STORAGE_KEY) === 'complete';
+        if (!migrationComplete && storedMessages.length > 0) {
+          let progress = getLegacyMigrationProgress();
+          if (!progress) {
+            const conversation = await createConversationApi('Migrated conversation');
+            progress = { conversationId: conversation.id, nextMessageIndex: 0 };
+            window.localStorage.setItem(CONVERSATION_MIGRATION_STORAGE_KEY, JSON.stringify(progress));
+          }
+
+          const existing = await fetchConversation(progress.conversationId);
+          let nextMessageIndex = progress.nextMessageIndex;
+          while (
+            nextMessageIndex < storedMessages.length &&
+            existing.messages[nextMessageIndex]?.role === storedMessages[nextMessageIndex].role &&
+            existing.messages[nextMessageIndex]?.content === storedMessages[nextMessageIndex].content
+          ) {
+            nextMessageIndex += 1;
+          }
+
+          for (let index = nextMessageIndex; index < storedMessages.length; index += 1) {
+            await persistMessage(progress.conversationId, storedMessages[index]);
+            window.localStorage.setItem(
+              CONVERSATION_MIGRATION_STORAGE_KEY,
+              JSON.stringify({ conversationId: progress.conversationId, nextMessageIndex: index + 1 }),
+            );
+          }
+          window.localStorage.setItem(CONVERSATION_MIGRATION_STORAGE_KEY, 'complete');
+          await loadConversation(progress.conversationId);
+          return;
+        }
+
+        if (available.length > 0) await loadConversation(available[0].id);
+      } catch {
+        setNotice('Previous conversations could not be loaded.');
       }
+    };
+    void initializeConversations();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopListening();
+      cancelSpeech();
     };
   }, []);
 
@@ -471,16 +1288,18 @@ function Home() {
     composerRef.current?.focus();
   }, []);
 
+  // The conversation row is created lazily by the first send (createConversationForMessage),
+  // so New Chat is synchronous: no empty rows and no window where a send targets the old chat.
   const startNewConversation = () => {
     sendAssistantMessage.reset();
     sendingRef.current = false;
-    window.localStorage.removeItem(CONVERSATION_STORAGE_KEY);
+    selectConversation(undefined);
     setMessages([{ ...welcomeMessage, id: `welcome-${Date.now()}`, timestamp: now() }]);
     setDraft('');
     setNotice('');
     setAssistantStatus('online');
-    speechRunRef.current += 1;
-    window.speechSynthesis?.cancel();
+    stopListening();
+    cancelSpeech();
     composerRef.current?.focus();
   };
 
@@ -504,6 +1323,57 @@ function Home() {
               <p className="mt-3 text-[11px] leading-relaxed text-[hsl(var(--sidebar-foreground)/0.53)]">
                 Your private command centre for the workday.
               </p>
+            </div>
+          </div>
+
+          <div className="mt-7 min-h-0 flex-1">
+            <div className="flex items-center justify-between px-2">
+              <p className="font-mono text-[9px] uppercase tracking-[0.21em] text-[hsl(var(--sidebar-foreground)/0.45)]">
+                old chats
+              </p>
+              <button
+                type="button"
+                onClick={() => void startNewConversation()}
+                className="grid size-6 place-items-center rounded-md text-[hsl(var(--sidebar-foreground)/0.6)] transition-colors hover:bg-[hsl(var(--sidebar-accent))] hover:text-[hsl(var(--sidebar-foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
+                aria-label="Start a new chat"
+                data-testid="button-sidebar-new-conversation"
+              >
+                <Plus size={14} />
+              </button>
+            </div>
+            <div className="mt-2 max-h-[30vh] space-y-1 overflow-y-auto">
+              {conversations.map((conversation) => (
+                <div key={conversation.id} className="group flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => void loadConversation(conversation.id)}
+                    disabled={sendAssistantMessage.isPending}
+                    className={`min-w-0 flex-1 truncate rounded-lg px-3 py-2 text-left text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] ${
+                      activeConversationId === conversation.id
+                        ? 'bg-[hsl(var(--sidebar-accent))] font-semibold text-[hsl(var(--sidebar-foreground))]'
+                        : 'text-[hsl(var(--sidebar-foreground)/0.62)] hover:bg-[hsl(var(--sidebar-accent)/0.65)] hover:text-[hsl(var(--sidebar-foreground))]'
+                    }`}
+                    data-testid={`conversation-${conversation.id}`}
+                  >
+                    {conversation.title}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void deleteConversation(conversation.id)}
+                    disabled={sendAssistantMessage.isPending}
+                    className="rounded-md p-1.5 text-[hsl(var(--sidebar-foreground)/0.5)] opacity-0 transition-opacity hover:bg-[hsl(var(--sidebar-accent))] hover:text-[hsl(var(--accent))] focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] group-hover:opacity-100 disabled:opacity-30"
+                    aria-label={`Delete ${conversation.title}`}
+                    data-testid={`button-delete-conversation-${conversation.id}`}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              ))}
+              {conversations.length === 0 && (
+                <p className="px-3 py-2 text-[11px] text-[hsl(var(--sidebar-foreground)/0.45)]">
+                  No saved chats yet.
+                </p>
+              )}
             </div>
           </div>
 
@@ -554,6 +1424,17 @@ function Home() {
                   </button>
                 ))}
               </div>
+              {import.meta.env.DEV && (
+                <button
+                  type="button"
+                  onClick={() => void startDevelopmentApprovalTest()}
+                  disabled={approvalBusy || Boolean(pendingApproval)}
+                  className="rounded-full border border-dashed border-[hsl(var(--primary)/0.55)] bg-[hsl(var(--primary)/0.06)] px-3 py-2 text-[10px] font-bold transition-all hover:bg-[hsl(var(--primary)/0.12)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] disabled:opacity-50"
+                  data-testid="button-development-approval-test"
+                >
+                  Test approval flow
+                </button>
+              )}
               <button
                 type="button"
                 onClick={startNewConversation}
@@ -605,13 +1486,25 @@ function Home() {
                 <MessageBubble
                   key={message.id}
                   message={message}
-                  onSpeak={speak}
+                  onSpeak={(content) => speak(content, language)}
                   onCopy={(content) => {
                     void navigator.clipboard?.writeText(content);
                     setNotice('Copied to clipboard.');
                   }}
                 />
               ))}
+
+              {pendingApproval && (
+                <div className="message-in ml-11 max-w-[430px] rounded-[15px] border border-[hsl(var(--primary)/0.35)] bg-[hsl(var(--primary)/0.07)] px-4 py-3" data-testid="approval-request">
+                  <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-[hsl(var(--muted-foreground))]">Approval required · {pendingApproval.toolName}</p>
+                  <p className="mt-2 text-[13px] font-semibold">{pendingApproval.title}</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-[hsl(var(--muted-foreground))]">{pendingApproval.summary}</p>
+                  <div className="mt-3 flex gap-2">
+                    <button type="button" onClick={() => decideApproval('approve')} disabled={approvalBusy} data-testid="button-approve-action" className="rounded-full bg-[hsl(var(--primary))] px-3 py-1.5 text-[10px] font-bold text-[hsl(var(--primary-foreground))] disabled:opacity-50">Approve</button>
+                    <button type="button" onClick={() => decideApproval('reject')} disabled={approvalBusy} data-testid="button-reject-action" className="rounded-full border border-[hsl(var(--border))] px-3 py-1.5 text-[10px] font-bold disabled:opacity-50">Reject</button>
+                  </div>
+                </div>
+              )}
 
               {messages.length === 1 && !sendAssistantMessage.isPending && (
                 <div className="message-in ml-11 mt-8">
@@ -735,7 +1628,7 @@ function Home() {
                     type="button"
                     onClick={() => {
                       setVoiceOutput((current) => !current);
-                      if (voiceOutput) window.speechSynthesis?.cancel();
+                      if (voiceOutput) cancelSpeech();
                     }}
                     className="flex items-center gap-1.5 rounded-md px-1.5 py-1 font-mono text-[9px] uppercase tracking-[0.1em] text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
                     aria-label={voiceOutput ? 'Mute voice replies' : 'Enable voice replies'}
@@ -748,7 +1641,12 @@ function Home() {
               </div>
               <div className="mt-2.5 flex items-center justify-center gap-1.5 font-mono text-[8px] uppercase tracking-[0.16em] text-[hsl(var(--muted-foreground)/0.7)]">
                 <Wifi size={10} />
-                private workspace · {recognitionAvailable ? 'voice ready' : 'text ready'}
+                private workspace · {recognitionAvailable ? 'voice input ready' : 'text input'} ·{' '}
+                {!speechAvailable
+                  ? 'speech unavailable'
+                  : availableVoiceLanguages.includes(language)
+                    ? 'speech ready'
+                    : 'speech fallback'}
               </div>
             </div>
           </div>

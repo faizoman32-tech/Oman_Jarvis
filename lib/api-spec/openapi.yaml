@@ -12,6 +12,8 @@ tags:
     description: Health operations
   - name: assistant
     description: Jarvis assistant chat operations
+  - name: memory
+    description: Long-term personal memory operations
 paths:
   /healthz:
     get:
@@ -26,7 +28,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
-  /assistant/chat:
+  /chat:
     post:
       operationId: sendAssistantMessage
       tags: [assistant]
@@ -51,26 +53,223 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-         "429":
-           description: AI provider free-tier limit reached
+        "409":
+          description: Tool approval required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalRequiredResponse"
+        "429":
+          description: AI provider free-tier limit reached
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-         "502":
-           description: AI provider unavailable
+        "502":
+          description: AI provider unavailable
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-         "503":
-           description: Assistant is not configured or the selected free provider model is unavailable
+        "503":
+          description: Assistant is not configured or the selected free provider model is unavailable
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-         "504":
-           description: AI provider timed out
+        "504":
+          description: AI provider timed out
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /approvals/{id}/approve:
+    post:
+      operationId: approveAssistantAction
+      tags: [assistant]
+      summary: Approve a pending Jarvis action
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[0-9a-fA-F-]{36}$" }
+      responses:
+        "200":
+          description: Approved action completed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApprovalExecutionResponse" }
+        "403":
+          description: Non-local approval request
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+        "409":
+          description: Approval cannot be consumed
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+  /approvals/{id}/reject:
+    post:
+      operationId: rejectAssistantAction
+      tags: [assistant]
+      summary: Reject a pending Jarvis action
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[0-9a-fA-F-]{36}$" }
+      responses:
+        "200":
+          description: Approval rejected
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApprovalStatusResponse" }
+        "403":
+          description: Non-local approval request
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+        "409":
+          description: Approval cannot be rejected
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+  /memory:
+    get:
+      operationId: listMemories
+      tags: [memory]
+      summary: List long-term memories
+      parameters:
+        - name: query
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 200
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 64
+      responses:
+        "200":
+          description: Memory entries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemoryListResponse"
+        "503":
+          description: Memory storage unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    post:
+      operationId: createMemory
+      tags: [memory]
+      summary: Save a long-term memory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMemoryInput"
+      responses:
+        "201":
+          description: Saved memory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemoryResponse"
+        "400":
+          description: Invalid memory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Memory storage unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /memory/clear:
+    delete:
+      operationId: clearMemories
+      tags: [memory]
+      summary: Clear all long-term memories
+      responses:
+        "200":
+          description: Number of cleared memories
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemoryClearResponse"
+        "503":
+          description: Memory storage unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /memory/{id}:
+    patch:
+      operationId: updateMemory
+      tags: [memory]
+      summary: Update a long-term memory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-fA-F-]{36}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMemoryInput"
+      responses:
+        "200":
+          description: Updated memory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemoryResponse"
+        "400":
+          description: Invalid memory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Memory not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Memory storage unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    delete:
+      operationId: deleteMemory
+      tags: [memory]
+      summary: Delete one long-term memory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-fA-F-]{36}$"
+      responses:
+        "204":
+          description: Memory deleted
+        "404":
+          description: Memory not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Memory storage unavailable
           content:
             application/json:
               schema:
@@ -98,6 +297,10 @@ components:
     AssistantChatInput:
       type: object
       properties:
+        conversationId:
+          type: string
+          pattern: "^[0-9a-fA-F-]{36}$"
+          description: Optional id of the persisted conversation this message belongs to.
         message:
           type: string
           minLength: 1
@@ -114,6 +317,107 @@ components:
         reply:
           type: string
       required: [reply]
+    ApprovalRequiredResponse:
+      type: object
+      properties:
+        approval:
+          type: object
+          properties:
+            id: { type: string, pattern: "^[0-9a-fA-F-]{36}$" }
+            toolName: { type: string }
+            title: { type: string }
+            summary: { type: string }
+            expiresAt: { type: string, format: date-time }
+          required: [id, toolName, title, summary, expiresAt]
+      required: [approval]
+    ApprovalExecutionResponse:
+      type: object
+      properties:
+        reply: { type: string }
+        approvalId: { type: string, pattern: "^[0-9a-fA-F-]{36}$" }
+        status: { type: string, enum: [executed] }
+      required: [reply, approvalId, status]
+    ApprovalStatusResponse:
+      type: object
+      properties:
+        approvalId: { type: string, pattern: "^[0-9a-fA-F-]{36}$" }
+        status: { type: string, enum: [rejected] }
+      required: [approvalId, status]
+    CreateMemoryInput:
+      type: object
+      properties:
+        content:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        category:
+          type: string
+          minLength: 1
+          maxLength: 64
+        projectContext:
+          type: string
+          maxLength: 160
+          nullable: true
+        importance:
+          type: number
+          multipleOf: 1
+          minimum: 1
+          maximum: 5
+      required: [content]
+    UpdateMemoryInput:
+      type: object
+      properties:
+        content:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        category:
+          type: string
+          minLength: 1
+          maxLength: 64
+        projectContext:
+          type: string
+          maxLength: 160
+          nullable: true
+        importance:
+          type: number
+          multipleOf: 1
+          minimum: 1
+          maximum: 5
+    MemoryResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: "^[0-9a-fA-F-]{36}$"
+        content:
+          type: string
+        category:
+          type: string
+        projectContext:
+          type: string
+          nullable: true
+        importance:
+          type: number
+          multipleOf: 1
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required: [id, content, category, projectContext, importance, createdAt, updatedAt]
+    MemoryListResponse:
+      type: array
+      items:
+        $ref: "#/components/schemas/MemoryResponse"
+    MemoryClearResponse:
+      type: object
+      properties:
+        deletedCount:
+          type: number
+          multipleOf: 1
+      required: [deletedCount]
     ErrorResponse:
       type: object
       properties:

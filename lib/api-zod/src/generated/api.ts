@@ -21,6 +21,7 @@ export const HealthCheckResponse = zod.object({
  * Returns a practical assistant reply in Malayalam, English, or both.
  * @summary Send a message to Jarvis
  */
+export const sendAssistantMessageBodyConversationIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
 export const sendAssistantMessageBodyMessageMax = 4000;
 
 export const sendAssistantMessageBodyHistoryItemContentMax = 4000;
@@ -30,6 +31,7 @@ export const sendAssistantMessageBodyHistoryMax = 20;
 
 
 export const SendAssistantMessageBody = zod.object({
+  "conversationId": zod.string().regex(sendAssistantMessageBodyConversationIdRegExp).optional().describe('Optional id of the persisted conversation this message belongs to.'),
   "message": zod.string().min(1).max(sendAssistantMessageBodyMessageMax),
   "history": zod.array(zod.object({
   "role": zod.enum(['user', 'assistant']),
@@ -40,5 +42,181 @@ export const SendAssistantMessageBody = zod.object({
 export const SendAssistantMessageResponse = zod.object({
   "reply": zod.string()
 })
+
+
+/**
+ * @summary Approve a pending Jarvis action
+ */
+export const approveAssistantActionPathIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+
+
+export const ApproveAssistantActionParams = zod.object({
+  "id": zod.coerce.string().regex(approveAssistantActionPathIdRegExp)
+})
+
+export const approveAssistantActionResponseApprovalIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+
+
+export const ApproveAssistantActionResponse = zod.object({
+  "reply": zod.string(),
+  "approvalId": zod.string().regex(approveAssistantActionResponseApprovalIdRegExp),
+  "status": zod.enum(['executed'])
+})
+
+
+/**
+ * @summary Reject a pending Jarvis action
+ */
+export const rejectAssistantActionPathIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+
+
+export const RejectAssistantActionParams = zod.object({
+  "id": zod.coerce.string().regex(rejectAssistantActionPathIdRegExp)
+})
+
+export const rejectAssistantActionResponseApprovalIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+
+
+export const RejectAssistantActionResponse = zod.object({
+  "approvalId": zod.string().regex(rejectAssistantActionResponseApprovalIdRegExp),
+  "status": zod.enum(['rejected'])
+})
+
+
+/**
+ * @summary List long-term memories
+ */
+export const listMemoriesQueryQueryMax = 200;
+
+export const listMemoriesQueryCategoryMax = 64;
+
+
+
+export const ListMemoriesQueryParams = zod.object({
+  "query": zod.coerce.string().max(listMemoriesQueryQueryMax).optional(),
+  "category": zod.coerce.string().max(listMemoriesQueryCategoryMax).optional()
+})
+
+export const listMemoriesResponseIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+export const listMemoriesResponseImportanceMultipleOf = 1;
+
+
+
+export const ListMemoriesResponseItem = zod.object({
+  "id": zod.string().regex(listMemoriesResponseIdRegExp),
+  "content": zod.string(),
+  "category": zod.string(),
+  "projectContext": zod.string().nullable(),
+  "importance": zod.number().multipleOf(listMemoriesResponseImportanceMultipleOf),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+export const ListMemoriesResponse = zod.array(ListMemoriesResponseItem)
+
+
+/**
+ * @summary Save a long-term memory
+ */
+export const createMemoryBodyContentMax = 4000;
+
+export const createMemoryBodyCategoryMax = 64;
+
+export const createMemoryBodyProjectContextMax = 160;
+
+export const createMemoryBodyImportanceMax = 5;
+export const createMemoryBodyImportanceMultipleOf = 1;
+
+
+
+export const CreateMemoryBody = zod.object({
+  "content": zod.string().min(1).max(createMemoryBodyContentMax),
+  "category": zod.string().min(1).max(createMemoryBodyCategoryMax).optional(),
+  "projectContext": zod.string().max(createMemoryBodyProjectContextMax).nullish(),
+  "importance": zod.number().min(1).max(createMemoryBodyImportanceMax).multipleOf(createMemoryBodyImportanceMultipleOf).optional()
+})
+
+export const createMemoryResponseIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+export const createMemoryResponseImportanceMultipleOf = 1;
+
+
+
+export const CreateMemoryResponse = zod.object({
+  "id": zod.string().regex(createMemoryResponseIdRegExp),
+  "content": zod.string(),
+  "category": zod.string(),
+  "projectContext": zod.string().nullable(),
+  "importance": zod.number().multipleOf(createMemoryResponseImportanceMultipleOf),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+
+
+/**
+ * @summary Clear all long-term memories
+ */
+export const clearMemoriesResponseDeletedCountMultipleOf = 1;
+
+
+
+export const ClearMemoriesResponse = zod.object({
+  "deletedCount": zod.number().multipleOf(clearMemoriesResponseDeletedCountMultipleOf)
+})
+
+
+/**
+ * @summary Update a long-term memory
+ */
+export const updateMemoryPathIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+
+
+export const UpdateMemoryParams = zod.object({
+  "id": zod.coerce.string().regex(updateMemoryPathIdRegExp)
+})
+
+export const updateMemoryBodyContentMax = 4000;
+
+export const updateMemoryBodyCategoryMax = 64;
+
+export const updateMemoryBodyProjectContextMax = 160;
+
+export const updateMemoryBodyImportanceMax = 5;
+export const updateMemoryBodyImportanceMultipleOf = 1;
+
+
+
+export const UpdateMemoryBody = zod.object({
+  "content": zod.string().min(1).max(updateMemoryBodyContentMax).optional(),
+  "category": zod.string().min(1).max(updateMemoryBodyCategoryMax).optional(),
+  "projectContext": zod.string().max(updateMemoryBodyProjectContextMax).nullish(),
+  "importance": zod.number().min(1).max(updateMemoryBodyImportanceMax).multipleOf(updateMemoryBodyImportanceMultipleOf).optional()
+})
+
+export const updateMemoryResponseIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+export const updateMemoryResponseImportanceMultipleOf = 1;
+
+
+
+export const UpdateMemoryResponse = zod.object({
+  "id": zod.string().regex(updateMemoryResponseIdRegExp),
+  "content": zod.string(),
+  "category": zod.string(),
+  "projectContext": zod.string().nullable(),
+  "importance": zod.number().multipleOf(updateMemoryResponseImportanceMultipleOf),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+
+
+/**
+ * @summary Delete one long-term memory
+ */
+export const deleteMemoryPathIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+
+
+export const DeleteMemoryParams = zod.object({
+  "id": zod.coerce.string().regex(deleteMemoryPathIdRegExp)
+})
+
+export const DeleteMemoryResponse = zod.void()
 
 

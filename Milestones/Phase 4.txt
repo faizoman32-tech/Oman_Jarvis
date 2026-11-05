@@ -1,0 +1,201 @@
+# PHASE 4 - HAND USER APPROVAL WORKFLOW
+## Status: COMPLETE ✅
+## Completed: 2026-09-12
+
+---
+
+## OBJECTIVE
+Implement and verify the user approval workflow for confirmation-required tools in the JARVIS assistant. The approval system acts as a safety boundary preventing unauthorized execution of sensitive actions.
+
+---
+
+## IMPLEMENTATION SUMMARY
+
+### Core Components (Pre-existing, Verified Complete)
+
+1. **ApprovalService** (`artifacts/api-server/src/services/approvals/index.ts`)
+   - PostgreSQL-backed approval persistence with opaque UUIDs
+   - 5-minute TTL with server-side expiry
+   - SHA-256 fingerprint binding (toolName + permission + canonical input)
+   - Atomic claim with concurrency protection (pending → approved → executing)
+   - State transitions: pending → approved → executing → executed/failed
+   - Rejection path: pending → rejected
+   - Replay protection (executed/rejected/expired approvals cannot be reclaimed)
+
+2. **ToolRegistry** (`artifacts/api-server/src/services/tools/registry.ts`)
+   - Permission evaluation: safe | confirmation_required | privileged
+   - Only application-owned `authorization` context trusted
+   - Returns `approval_required` without execution for confirmation_required tools
+   - Fingerprint revalidation before execution
+
+3. **AssistantService** (`artifacts/api-server/src/services/ai/assistant-service.ts`)
+   - Integrates approval creation into tool execution flow
+   - `runAssistant()` creates approval on `confirmation_required` decision
+   - `continueApprovedTool()` revalidates fingerprint + permission before execution
+   - Brain/provider continuation after tool execution
+
+4. **API Routes** (`artifacts/api-server/src/routes/assistant.ts`)
+   - `POST /api/development/approval-test` - triggers deterministic test approval
+   - `POST /api/approvals/:id/approve` - claims, validates, executes, continues
+   - `POST /api/approvals/:id/reject` - rejects pending approval
+   - Local-origin enforcement (localhost:5000 only)
+
+5. **Development Test Tool** (`artifacts/api-server/src/services/tools/development-confirmation.ts`)
+   - `test_confirmation_action` - only registered when `JARVIS_DEVELOPMENT_APPROVAL_TEST=1`
+   - No input, no side effects, deterministic
+
+---
+
+## VERIFICATION RESULTS
+
+### Automated Test Suite (33/33 PASS)
+```
+pnpm --filter @workspace/api-server test
+Duration: ~30 seconds
+
+POST /api/chat (14 tests)
+  ✔ Creates, approves, executes, continues confirmation action through HTTP
+  ✔ Returns OpenRouter reply and advertises registered tool
+  ✔ Completes OpenRouter tool-selection and tool-result flow
+  ✔ Completes calculator model-to-tool-to-model continuation
+  ✔ Does not let provider tool name bypass registry allowlist
+  ✔ Rejects empty or control-only user input
+  ✔ Returns real configuration error when API key missing
+  ✔ Rejects paid OpenRouter model configuration before request
+  ✔ Does not fabricate answer after OpenRouter account failure
+  ✔ Retries transient provider failures and returns live reply
+  ✔ Returns real timeout error without exposing provider details
+  ✔ Returns real error when OpenRouter provides no usable content
+  ✔ Preserves Malayalam input and returns safe error on provider failure
+  ✔ Aborts OpenRouter and skips error response when client disconnects
+
+ToolRegistry (1 test)
+  ✔ Requires confirmation before executing sensitive tools
+
+ApprovalService (2 tests)
+  ✔ Expires server-side and cannot be claimed or replayed
+  ✔ Atomically permits only one concurrent claim
+
+PersistentMemoryStore (1 test)
+  ✔ Rejects sensitive memory content containing API keys or passwords
+
+ToolRegistry Unit (15 tests)
+  ✔ Discovers registered tools, retrieves by stable name
+  ✔ Rejects unknown/arbitrary tool names without execution
+  ✔ Validates calculator arguments before execution
+  ✔ Rejects unsafe calculator values and prototype-backed arguments
+  ✔ Enforces confirmation-required permissions
+  ✔ Does not let model arguments grant confirmation/privileged access
+  ✔ Rejects malformed authorization, only accepts application authorization
+  ✔ Requires explicit permission on every registered tool
+  ✔ Returns structured permission failures through assistant runtime
+  ✔ Executes calculator operations with structured result and trace metadata
+  ✔ Returns structured calculator failure for division by zero
+  ✔ Provides handlers bounded execution context without provider internals
+  ✔ Returns traceable timeout, leaves later execution usable
+  ✔ Signals cooperative cancellation, returns structured cancellation
+  ✔ Does not expose handler details or sensitive trace input in results/logs
+```
+
+### TypeScript Typecheck
+```
+pnpm run typecheck
+✅ PASS - All 4 workspace projects (api-server, jarvis-assistant, mockup-sandbox, scripts)
+```
+
+### Production Build
+```
+pnpm run build
+✅ PASS - 8/9 buildable projects
+  artifacts/api-server: 2.2 MB bundle
+  artifacts/jarvis-assistant: 355 KB JS + 110 KB CSS
+  artifacts/mockup-sandbox: 188 KB JS + 88 KB CSS
+```
+
+### Live End-to-End API Verification
+```
+✅ API Server running on http://localhost:5001
+✅ Frontend running on http://localhost:5000
+✅ POST /api/development/approval-test → Returns approval object
+✅ POST /api/approvals/{id}/approve → Executes tool once, returns Brain continuation
+✅ POST /api/approvals/{id}/reject → Rejects without execution
+✅ Duplicate approve (5 rapid clicks) → 1 success, 4 blocked with 409
+```
+
+### Edge Case Verification (11 scenarios)
+```
+✅ Nonexistent approval ID → throws "Approval is not pending"
+✅ Fingerprint mismatch (different tool) → detected
+✅ Fingerprint mismatch (different input) → detected
+✅ Fingerprint mismatch (different permission) → detected
+✅ Replay of executed approval → blocked
+✅ Double reject → idempotent, returns status
+✅ Approve after reject → blocked
+✅ Expired approval → blocked
+✅ Concurrent claim → only one succeeds
+✅ State transitions: pending → executing → executed
+✅ Failed completion → status recorded with error
+```
+
+---
+
+## SECURITY BOUNDARIES VERIFIED
+
+1. **No arbitrary tool execution** - Registry allowlist enforced
+2. **No model-granted permissions** - Only application-owned `authorization` context trusted
+3. **Action binding** - SHA-256 fingerprint prevents tool/input/permission substitution
+4. **Exact-once execution** - Atomic claim prevents duplicate execution
+5. **Local-only approvals** - Origin header enforced on approve/reject endpoints
+6. **No secret leakage** - API keys never in logs or client responses
+7. **Expiry enforcement** - Server-side TTL prevents stale approvals
+
+---
+
+## ARCHITECTURE NOTES
+
+- **Provider abstraction maintained** - OpenRouter transport separate from approval logic
+- **Modular boundaries preserved** - Tools, approvals, memory, integrations as separate services
+- **Audit logging** - All approval events recorded via ActivityLogger
+- **Backward compatible** - No breaking changes to existing APIs
+- **Development-only test tool** - Gated by `JARVIS_DEVELOPMENT_APPROVAL_TEST=1`
+
+---
+
+## FILES INVOLVED (No Modifications Required)
+```
+artifacts/api-server/src/services/approvals/index.ts
+artifacts/api-server/src/services/approvals/approval.test.ts
+artifacts/api-server/src/services/tools/registry.ts
+artifacts/api-server/src/services/tools/permission.ts
+artifacts/api-server/src/services/tools/development-confirmation.ts
+artifacts/api-server/src/services/ai/assistant-service.ts
+artifacts/api-server/src/routes/assistant.ts
+artifacts/api-server/src/routes/assistant.test.ts
+artifacts/api-server/src/services/tools/registry.test.ts
+```
+
+---
+
+## KNOWN PRE-EXISTING ISSUES (Not Phase 4 Scope)
+- `.env` tracked in Git with real credentials (DATABASE_URL, OPENROUTER_API_KEY) - **ROTATION REQUIRED**
+- No API authentication beyond Origin header check
+- No rate limiting on approval endpoints
+- Browser UI verification not automated (requires manual testing)
+
+---
+
+## PHASE 4 EXIT CRITERIA - ALL MET ✅
+- [x] Approval creation with opaque IDs and fingerprint binding
+- [x] Approval state machine (pending/approved/executing/executed/failed/rejected/expired)
+- [x] Atomic claim with concurrency protection
+- [x] Fingerprint revalidation before execution
+- [x] Approve endpoint executes tool exactly once + Brain continuation
+- [x] Reject endpoint blocks execution
+- [x] Replay protection (executed/rejected/expired)
+- [x] Duplicate click protection (exact-once)
+- [x] Action mismatch prevention (fingerprint)
+- [x] Local-origin enforcement
+- [x] All 33 tests pass
+- [x] Typecheck passes
+- [x] Production build passes
+- [x] Live API verification complete

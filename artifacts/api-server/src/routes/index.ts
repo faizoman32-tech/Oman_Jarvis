@@ -1,10 +1,15 @@
 import { Router, type IRouter } from "express";
 import healthRouter from "./health";
 import assistantRouter from "./assistant";
+import memoryRouter from "./memory";
+import conversationRouter from "./conversations";
 
-const router: IRouter = Router();
+const publicRouter: IRouter = Router();
+publicRouter.use(healthRouter);
 
-router.use(healthRouter);
-router.use(assistantRouter);
+const protectedRouter: IRouter = Router();
+protectedRouter.use(assistantRouter);
+protectedRouter.use(memoryRouter);
+protectedRouter.use("/conversations", conversationRouter);
 
-export default router;
+export { publicRouter as publicApiRouter, protectedRouter as protectedApiRouter };

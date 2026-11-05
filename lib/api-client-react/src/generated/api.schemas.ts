@@ -28,6 +28,11 @@ export interface AssistantChatMessage {
 
 export interface AssistantChatInput {
   /**
+     * Optional id of the persisted conversation this message belongs to.
+     * @pattern ^[0-9a-fA-F-]{36}$
+     */
+  conversationId?: string;
+  /**
      * @minLength 1
      * @maxLength 4000
      */
@@ -40,7 +45,115 @@ export interface AssistantChatResponse {
   reply: string;
 }
 
+export type ApprovalRequiredResponseApproval = {
+  /** @pattern ^[0-9a-fA-F-]{36}$ */
+  id: string;
+  toolName: string;
+  title: string;
+  summary: string;
+  expiresAt: string;
+};
+
+export interface ApprovalRequiredResponse {
+  approval: ApprovalRequiredResponseApproval;
+}
+
+export type ApprovalExecutionResponseStatus = typeof ApprovalExecutionResponseStatus[keyof typeof ApprovalExecutionResponseStatus];
+
+
+export const ApprovalExecutionResponseStatus = {
+  executed: 'executed',
+} as const;
+
+export interface ApprovalExecutionResponse {
+  reply: string;
+  /** @pattern ^[0-9a-fA-F-]{36}$ */
+  approvalId: string;
+  status: ApprovalExecutionResponseStatus;
+}
+
+export type ApprovalStatusResponseStatus = typeof ApprovalStatusResponseStatus[keyof typeof ApprovalStatusResponseStatus];
+
+
+export const ApprovalStatusResponseStatus = {
+  rejected: 'rejected',
+} as const;
+
+export interface ApprovalStatusResponse {
+  /** @pattern ^[0-9a-fA-F-]{36}$ */
+  approvalId: string;
+  status: ApprovalStatusResponseStatus;
+}
+
+export interface CreateMemoryInput {
+  /**
+     * @minLength 1
+     * @maxLength 4000
+     */
+  content: string;
+  /**
+     * @minLength 1
+     * @maxLength 64
+     */
+  category?: string;
+  /** @maxLength 160 */
+  projectContext?: string | null;
+  /**
+     * @minimum 1
+     * @maximum 5
+     */
+  importance?: number;
+}
+
+export interface UpdateMemoryInput {
+  /**
+     * @minLength 1
+     * @maxLength 4000
+     */
+  content?: string;
+  /**
+     * @minLength 1
+     * @maxLength 64
+     */
+  category?: string;
+  /** @maxLength 160 */
+  projectContext?: string | null;
+  /**
+     * @minimum 1
+     * @maximum 5
+     */
+  importance?: number;
+}
+
+export interface MemoryResponse {
+  /** @pattern ^[0-9a-fA-F-]{36}$ */
+  id: string;
+  content: string;
+  category: string;
+  projectContext: string | null;
+  importance: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type MemoryListResponse = MemoryResponse[];
+
+export interface MemoryClearResponse {
+  deletedCount: number;
+}
+
 export interface ErrorResponse {
   error: string;
 }
+
+export type ListMemoriesParams = {
+/**
+ * @maxLength 200
+ */
+query?: string;
+/**
+ * @maxLength 64
+ */
+category?: string;
+};
 
