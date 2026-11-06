@@ -368,6 +368,7 @@ async function runAgentLoop(deps: LoopDeps, state: LoopState): Promise<string> {
       role: "assistant",
       content: completion.content,
       tool_calls: completion.toolCalls,
+      ...(completion.providerContent !== undefined ? { providerContent: completion.providerContent } : {}),
     });
     await processToolCalls(deps, state, completion.toolCalls);
   }

@@ -13,6 +13,11 @@ export type AssistantProviderMessage = {
   tool_calls?: ProviderToolCall[];
   tool_call_id?: string;
   name?: string;
+  /**
+   * The provider's own record of an assistant turn (Claude: its content blocks,
+   * including thinking), sent back unchanged on later requests. Opaque elsewhere.
+   */
+  providerContent?: unknown;
 };
 
 export type ProviderToolDefinition = {
@@ -27,6 +32,8 @@ export type ProviderToolDefinition = {
 export type ProviderCompletion = {
   content: string | null;
   toolCalls: ProviderToolCall[];
+  /** See AssistantProviderMessage.providerContent. */
+  providerContent?: unknown;
 };
 
 export type ProviderCompletionOptions = {

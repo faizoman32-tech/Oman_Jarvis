@@ -200,7 +200,8 @@ function createOpenRouterTransport(
         },
         body: JSON.stringify({
           model,
-          messages,
+          // providerContent belongs to other providers; OpenRouter gets plain messages.
+          messages: messages.map(({ providerContent: _providerContent, ...message }) => message),
           ...(tools.length > 0 ? { tools, tool_choice: options?.toolChoice ?? "auto" } : {}),
           reasoning: { effort: "low" },
           temperature: 0.7,

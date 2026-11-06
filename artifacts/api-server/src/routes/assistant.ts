@@ -12,7 +12,7 @@ import {
   type AgentEvent,
 } from "../services/ai/assistant-service";
 import { ProviderError, type AIProvider } from "../services/ai/provider";
-import { createOpenRouterProvider } from "../services/ai/openrouter";
+import { createAIProvider } from "../services/ai/select-provider";
 import {
   MAX_MESSAGE_LENGTH,
   sanitizeConversationHistory,
@@ -83,7 +83,7 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): IRo
   const toolRegistry = options.toolRegistry ?? createToolRegistry();
   const integrationRegistry = createIntegrationRegistry();
   const approvals = options.approvals ?? createApprovalService();
-  const createProvider = options.createProvider ?? createOpenRouterProvider;
+  const createProvider = options.createProvider ?? (() => createAIProvider());
   const runs = options.runs ?? runService;
 
   const approvalResponse = (error: AssistantApprovalRequiredError) => ({

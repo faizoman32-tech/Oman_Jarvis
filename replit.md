@@ -12,6 +12,7 @@ Jarvis is Faiz's mobile-first personal assistant for bilingual chat, browser voi
 - `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
 - Required secret: `OPENROUTER_API_KEY` — server-side OpenRouter key for free-tier models; when absent, chat returns a clear configuration error
 - Optional env: `OPENROUTER_MODEL` — must end in `:free`; defaults to the catalog-verified `nvidia/nemotron-3-ultra-550b-a55b:free`
+- AI provider: Claude (Anthropic API, official `@anthropic-ai/sdk`) is used when `ANTHROPIC_API_KEY` is set; otherwise OpenRouter. Force one with `JARVIS_AI_PROVIDER=anthropic|openrouter`. Optional `ANTHROPIC_MODEL` (default `claude-opus-5-5`; e.g. `claude-sonnet-5-5` or `claude-haiku-5-5` for lower cost). Claude requests opt into server-side refusal fallback (`fallbacks: "default"`) on models that support it. Anthropic usage is paid per token.
 - Optional env: `BRAVE_SEARCH_API_KEY` — server-side Brave Search API key; when absent, the `web_search` tool is not offered to the model
 - Streaming chat: `POST /api/chat/stream` (Server-Sent Events) with task tracking in `jarvis_agent_runs`; `GET /api/runs/:id`, `GET /api/runs?conversationId=`, `POST /api/runs/:id/cancel`. See `Milestones/Phase 6.txt`.
 

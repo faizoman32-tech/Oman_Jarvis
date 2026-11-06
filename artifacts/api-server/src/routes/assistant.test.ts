@@ -59,6 +59,8 @@ async function requestChat(
 beforeEach(async () => {
   // Every test starts with a fresh chat rate-limit budget.
   strictRateLimiter.reset();
+  // These tests drive the OpenRouter provider through a mocked fetch.
+  process.env.JARVIS_AI_PROVIDER = "openrouter";
   logOutput = "";
   const logStream = new Writable({
     write(chunk, _encoding, callback) {
@@ -84,6 +86,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   globalThis.fetch = originalFetch;
+  delete process.env.JARVIS_AI_PROVIDER;
   if (originalApiKey === undefined) {
     delete process.env.OPENROUTER_API_KEY;
   } else {

@@ -12,6 +12,7 @@ export type ProviderFailureKind =
   | "timeout"
   | "upstream"
   | "empty_response"
+  | "refused"
   | "network";
 
 export class ProviderError extends Error {

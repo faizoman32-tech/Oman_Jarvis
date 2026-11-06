@@ -297,7 +297,9 @@ describe("POST /api/chat/stream", () => {
 
   it("stops a running task when the user cancels it", async () => {
     let sawAbort = false;
+    let providerCalled = false;
     await start(async (_messages, _tools, signal) => {
+      providerCalled = true;
       await new Promise<void>((_resolve, reject) => {
         if (signal?.aborted) {
           sawAbort = true;
@@ -322,7 +324,9 @@ describe("POST /api/chat/stream", () => {
     const runId = track(events);
 
     assert.equal(cancelStatus, 200);
-    assert.equal(sawAbort, true);
+    // The cancel can land while memory is still loading (the model is then never
+    // called) or during the model call (which must then see the abort).
+    assert(!providerCalled || sawAbort, "a model call in progress must be aborted");
     assert.deepEqual(events.map((event) => event.event), ["run", "cancelled"]);
     const run = (await (await fetch(`${baseUrl}/api/runs/${runId}`)).json()) as { status: string };
     assert.equal(run.status, "cancelled");
