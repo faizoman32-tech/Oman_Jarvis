@@ -23,6 +23,7 @@ import type {
   ApprovalExecutionResponse,
   ApprovalRequiredResponse,
   ApprovalStatusResponse,
+  ArchiveMemoryInput,
   AssistantChatInput,
   AssistantChatResponse,
   CreateMemoryInput,
@@ -812,6 +813,78 @@ export const useClearMemories = <TError = ErrorType<ErrorResponse>,
         TContext
       > => {
       return useMutation(getClearMemoriesMutationOptions(options));
+    }
+
+export const getArchiveMemoryUrl = (id: string,) => {
+
+
+
+
+  return `/api/memory/${id}/archive`
+}
+
+/**
+ * @summary Archive or restore a long-term memory (archived memories are not used in answers)
+ */
+export const archiveMemory = async (id: string,
+    archiveMemoryInput: ArchiveMemoryInput, options?: Parameters<typeof customFetch>[1]): Promise<MemoryResponse> => {
+
+  return customFetch<MemoryResponse>(getArchiveMemoryUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(archiveMemoryInput)
+  }
+);}
+
+
+
+
+
+export const getArchiveMemoryMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof archiveMemory>>, TError,{id: string;data: BodyType<ArchiveMemoryInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof archiveMemory>>, TError,{id: string;data: BodyType<ArchiveMemoryInput>}, TContext> => {
+
+const mutationKey = ['archiveMemory'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof archiveMemory>>, {id: string;data: BodyType<ArchiveMemoryInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  archiveMemory(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ArchiveMemoryMutationResult = NonNullable<Awaited<ReturnType<typeof archiveMemory>>>
+    export type ArchiveMemoryMutationBody = BodyType<ArchiveMemoryInput>
+    export type ArchiveMemoryMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary Archive or restore a long-term memory (archived memories are not used in answers)
+ */
+export const useArchiveMemory = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof archiveMemory>>, TError,{id: string;data: BodyType<ArchiveMemoryInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof archiveMemory>>,
+        TError,
+        {id: string;data: BodyType<ArchiveMemoryInput>},
+        TContext
+      > => {
+      return useMutation(getArchiveMemoryMutationOptions(options));
     }
 
 export const getUpdateMemoryUrl = (id: string,) => {

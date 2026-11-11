@@ -109,6 +109,18 @@ export type ToolExecutionContext = {
   /** Trusted application state; never populated from model tool arguments. */
   authorization?: TrustedToolAuthorization;
   memory?: PersistentMemoryStore;
+  /**
+   * Whose records a tool may read or write, set by the app from the authenticated
+   * request. Never derived from model arguments.
+   */
+  scope?: Readonly<{
+    /** Owner of facts and operational records. */
+    ownerKey: string;
+    /** Owner of conversations and Jarvis's task runs. */
+    clientOwnerKey: string;
+    conversationId?: string;
+    runId?: string;
+  }>;
   onTrace?: (trace: ToolTrace) => void;
 };
 

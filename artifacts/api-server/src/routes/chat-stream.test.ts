@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { Router } from "express";
 import pino from "pino";
 import { eq } from "drizzle-orm";
-import { agentRunsTable, db } from "@workspace/db";
+import { agentRunsTable, conversationsTable, db } from "@workspace/db";
 import { createApp } from "../app";
 import { createAssistantRouter } from "./assistant";
 import { createRunsRouter } from "./runs";
@@ -127,6 +127,7 @@ describe("POST /api/chat/stream", () => {
   let baseUrl = "";
   let runs: RunService;
   const runIds: string[] = [];
+  const conversationIds: string[] = [];
 
   beforeEach(() => {
     strictRateLimiter.reset();
@@ -138,6 +139,9 @@ describe("POST /api/chat/stream", () => {
     server = undefined;
     for (const id of runIds.splice(0)) {
       await db.delete(agentRunsTable).where(eq(agentRunsTable.id, id));
+    }
+    for (const id of conversationIds.splice(0)) {
+      await db.delete(conversationsTable).where(eq(conversationsTable.id, id));
     }
   });
 
@@ -166,6 +170,13 @@ describe("POST /api/chat/stream", () => {
     });
   }
 
+  /** Chats only accept conversations the requester owns (the test app has no login: "anonymous"). */
+  async function storedConversation(): Promise<string> {
+    const [conversation] = await db.insert(conversationsTable).values({ ownerKey: "anonymous", title: "stream test" }).returning();
+    conversationIds.push(conversation!.id);
+    return conversation!.id;
+  }
+
   function track(events: SseEvent[]): string {
     const runId = events.find((event) => event.event === "run")?.data.runId;
     assert.equal(typeof runId, "string");
@@ -188,7 +199,7 @@ describe("POST /api/chat/stream", () => {
       return { content: "6 x 7 = 42", toolCalls: [] };
     }, registry);
 
-    const conversationId = randomUUID();
+    const conversationId = await storedConversation();
     const response = await post({ message: "What is 6 times 7?", conversationId });
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type") ?? "", /text\/event-stream/);
@@ -249,7 +260,7 @@ describe("POST /api/chat/stream", () => {
         : { content: "Saved your note.", toolCalls: [] };
     }, registry);
 
-    const conversationId = randomUUID();
+    const conversationId = await storedConversation();
     const events = await readSse(await post({ message: "save a note", conversationId }));
     const runId = track(events);
     assert.deepEqual(events.map((event) => event.event), ["run", "step", "approval"]);

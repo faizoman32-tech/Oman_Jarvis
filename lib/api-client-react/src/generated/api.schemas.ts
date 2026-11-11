@@ -139,6 +139,12 @@ export interface MemoryResponse {
   importance: number;
   createdAt: string;
   updatedAt: string;
+  archivedAt?: string | null;
+  source?: string | null;
+}
+
+export interface ArchiveMemoryInput {
+  archived: boolean;
 }
 
 export type MemoryListResponse = MemoryResponse[];
@@ -220,5 +226,6 @@ query?: string;
  * @maxLength 64
  */
 category?: string;
+includeArchived?: boolean;
 };
 

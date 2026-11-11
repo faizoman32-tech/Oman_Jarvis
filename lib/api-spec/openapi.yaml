@@ -205,6 +205,11 @@ paths:
           schema:
             type: string
             maxLength: 64
+        - name: includeArchived
+          in: query
+          required: false
+          schema:
+            type: boolean
       responses:
         "200":
           description: Memory entries
@@ -265,6 +270,49 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MemoryClearResponse"
+        "503":
+          description: Memory storage unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /memory/{id}/archive:
+    post:
+      operationId: archiveMemory
+      tags: [memory]
+      summary: Archive or restore a long-term memory (archived memories are not used in answers)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-fA-F-]{36}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveMemoryInput"
+      responses:
+        "200":
+          description: Updated memory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemoryResponse"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Memory not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "503":
           description: Memory storage unavailable
           content:
@@ -476,7 +524,20 @@ components:
         updatedAt:
           type: string
           format: date-time
+        archivedAt:
+          type: string
+          format: date-time
+          nullable: true
+        source:
+          type: string
+          nullable: true
       required: [id, content, category, projectContext, importance, createdAt, updatedAt]
+    ArchiveMemoryInput:
+      type: object
+      properties:
+        archived:
+          type: boolean
+      required: [archived]
     MemoryListResponse:
       type: array
       items:

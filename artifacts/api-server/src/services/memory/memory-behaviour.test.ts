@@ -27,6 +27,8 @@ function memory(content: string, extra: Partial<MemoryRecord> = {}): MemoryRecor
     category: "Other",
     projectContext: null,
     importance: 3,
+    source: null,
+    archivedAt: null,
     createdAt: new Date(NOW - DAY),
     updatedAt: new Date(NOW - DAY),
     ...extra,

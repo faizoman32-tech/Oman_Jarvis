@@ -208,3 +208,39 @@ export async function deleteConversationHandler(
 
   res.status(204).end();
 }
+
+/** Messages taken from storage per request: enough for continuity, bounded in size. */
+export const HISTORY_MESSAGE_LIMIT = 20;
+const HISTORY_MESSAGE_CHARS = 4000;
+
+/**
+ * Loads the recent history of a conversation the requester owns, oldest first.
+ * The message being sent now (already saved by the app) is not repeated.
+ * Returns found: false when the conversation does not exist for this owner.
+ */
+export async function loadConversationHistory(
+  ownerKey: string,
+  conversationId: string,
+  currentMessage: string,
+): Promise<{ found: boolean; history: Array<{ role: "user" | "assistant"; content: string }> }> {
+  const [conversation] = await db.select({ id: conversationsTable.id }).from(conversationsTable)
+    .where(and(eq(conversationsTable.id, conversationId), eq(conversationsTable.ownerKey, ownerKey)));
+  if (!conversation) return { found: false, history: [] };
+
+  const rows = await db.select({ role: messagesTable.role, content: messagesTable.content })
+    .from(messagesTable)
+    .where(eq(messagesTable.conversationId, conversationId))
+    .orderBy(desc(messagesTable.createdAt))
+    .limit(HISTORY_MESSAGE_LIMIT + 1);
+  const ordered = rows.reverse();
+  const last = ordered.at(-1);
+  if (last?.role === "user" && last.content.trim() === currentMessage.trim()) ordered.pop();
+
+  return {
+    found: true,
+    history: ordered
+      .filter((row): row is { role: "user" | "assistant"; content: string } => row.role === "user" || row.role === "assistant")
+      .slice(-HISTORY_MESSAGE_LIMIT)
+      .map((row) => ({ role: row.role, content: row.content.slice(0, HISTORY_MESSAGE_CHARS) })),
+  };
+}

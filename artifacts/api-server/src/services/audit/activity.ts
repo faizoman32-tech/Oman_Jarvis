@@ -17,6 +17,8 @@ export type ActivityEvent =
   | "tool_result_truncated"
   | "tool_budget_reached"
   | "memory_failed"
+  | "memory_recalled"
+  | "history_loaded"
   | "assistant_completed"
   | "assistant_failed"
   | "approval_created"

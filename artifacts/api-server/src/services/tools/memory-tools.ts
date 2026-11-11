@@ -130,7 +130,7 @@ export const rememberMemoryTool: AssistantTool<RememberMemoryInput> = {
       return { ok: false, error: "Long-term memory is not available." };
     }
     try {
-      const { memory: saved, created } = await memory.remember(input);
+      const { memory: saved, created } = await memory.remember({ ...input, source: "tool:remember_memory" });
       return {
         ok: true,
         message: created ? "Memory saved." : "This was already remembered; no duplicate was created.",

@@ -1,0 +1,25 @@
+-- Phase 7 memory architecture. Applied with `drizzle-kit push` from lib/db/src/schema
+-- (operational.ts, memories.ts, messages.ts); the TypeScript schema is the source of truth.
+-- Summary of what was created:
+--
+-- jarvis_companies        owner_key, name, name_key (unique per owner), trade licence no./expiry, notes
+-- jarvis_employees        -> jarvis_companies (RESTRICT); unique (owner_key, company_id, name_key);
+--                         visa / Emirates ID / labour card expiry dates (no ID numbers)
+-- jarvis_applications     kind, authority (FTA|MOHRE|ICP|GDRFA|DED|OTHER), status, submitted/decided dates,
+--                         rejection_reason; -> companies, employees (RESTRICT);
+--                         partial unique (owner_key, authority, reference_number) where reference_number is not null
+-- jarvis_tasks            status (pending|in_progress|waiting_for_documents|under_review|completed|rejected|cancelled),
+--                         pending/completed actions, depends_on, deadline, last_error;
+--                         -> companies, employees, applications (RESTRICT), conversations (SET NULL);
+--                         partial unique (owner_key, title_key) for open, unarchived tasks
+-- jarvis_documents        filename, mime_type, size, sha256 (unique per owner), extraction_status
+--                         (extracted|unsupported|failed), extraction_error, extracted_text (source text),
+--                         ai_summary (kept apart); -> companies, employees, applications, tasks (RESTRICT);
+--                         GIN full-text index on filename + extracted_text
+-- jarvis_memory_events    append-only audit: entity_type, entity_id, action, changes {field: {from, to}},
+--                         note, source, conversation_id, run_id (no foreign keys, so history survives deletion)
+-- jarvis_memories         + source, + archived_at
+-- jarvis_messages         + GIN full-text index on content
+--
+-- Every table has owner_key, created_at, updated_at, archived_at (except events) and
+-- (owner_key, updated_at) indexes.

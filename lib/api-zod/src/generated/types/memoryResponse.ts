@@ -15,4 +15,6 @@ export interface MemoryResponse {
   importance: number;
   createdAt: Date;
   updatedAt: Date;
+  archivedAt?: Date | null;
+  source?: string | null;
 }

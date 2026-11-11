@@ -217,7 +217,8 @@ export const listMemoriesQueryCategoryMax = 64;
 
 export const ListMemoriesQueryParams = zod.object({
   "query": zod.coerce.string().max(listMemoriesQueryQueryMax).optional(),
-  "category": zod.coerce.string().max(listMemoriesQueryCategoryMax).optional()
+  "category": zod.coerce.string().max(listMemoriesQueryCategoryMax).optional(),
+  "includeArchived": zod.coerce.boolean().optional()
 })
 
 export const listMemoriesResponseIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
@@ -232,7 +233,9 @@ export const ListMemoriesResponseItem = zod.object({
   "projectContext": zod.string().nullable(),
   "importance": zod.number().multipleOf(listMemoriesResponseImportanceMultipleOf),
   "createdAt": zod.coerce.date(),
-  "updatedAt": zod.coerce.date()
+  "updatedAt": zod.coerce.date(),
+  "archivedAt": zod.coerce.date().nullish(),
+  "source": zod.string().nullish()
 })
 export const ListMemoriesResponse = zod.array(ListMemoriesResponseItem)
 
@@ -270,7 +273,9 @@ export const CreateMemoryResponse = zod.object({
   "projectContext": zod.string().nullable(),
   "importance": zod.number().multipleOf(createMemoryResponseImportanceMultipleOf),
   "createdAt": zod.coerce.date(),
-  "updatedAt": zod.coerce.date()
+  "updatedAt": zod.coerce.date(),
+  "archivedAt": zod.coerce.date().nullish(),
+  "source": zod.string().nullish()
 })
 
 
@@ -283,6 +288,38 @@ export const clearMemoriesResponseDeletedCountMultipleOf = 1;
 
 export const ClearMemoriesResponse = zod.object({
   "deletedCount": zod.number().multipleOf(clearMemoriesResponseDeletedCountMultipleOf)
+})
+
+
+/**
+ * @summary Archive or restore a long-term memory (archived memories are not used in answers)
+ */
+export const archiveMemoryPathIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+
+
+export const ArchiveMemoryParams = zod.object({
+  "id": zod.coerce.string().regex(archiveMemoryPathIdRegExp)
+})
+
+export const ArchiveMemoryBody = zod.object({
+  "archived": zod.boolean()
+})
+
+export const archiveMemoryResponseIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+export const archiveMemoryResponseImportanceMultipleOf = 1;
+
+
+
+export const ArchiveMemoryResponse = zod.object({
+  "id": zod.string().regex(archiveMemoryResponseIdRegExp),
+  "content": zod.string(),
+  "category": zod.string(),
+  "projectContext": zod.string().nullable(),
+  "importance": zod.number().multipleOf(archiveMemoryResponseImportanceMultipleOf),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date(),
+  "archivedAt": zod.coerce.date().nullish(),
+  "source": zod.string().nullish()
 })
 
 
@@ -326,7 +363,9 @@ export const UpdateMemoryResponse = zod.object({
   "projectContext": zod.string().nullable(),
   "importance": zod.number().multipleOf(updateMemoryResponseImportanceMultipleOf),
   "createdAt": zod.coerce.date(),
-  "updatedAt": zod.coerce.date()
+  "updatedAt": zod.coerce.date(),
+  "archivedAt": zod.coerce.date().nullish(),
+  "source": zod.string().nullish()
 })
 
 

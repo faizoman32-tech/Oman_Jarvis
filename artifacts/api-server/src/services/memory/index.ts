@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import {
   db,
   memoriesTable,
@@ -24,6 +24,8 @@ export const MAX_MEMORY_RESULTS = 8;
 export type MemoryRecord = DatabaseMemory;
 
 export type CreateMemoryInput = {
+  /** Where the memory came from, e.g. "tool:remember_memory" or "panel". */
+  source?: string;
   content: string;
   category?: string;
   projectContext?: string | null;
@@ -33,6 +35,8 @@ export type CreateMemoryInput = {
 export type UpdateMemoryInput = Partial<CreateMemoryInput>;
 
 export type MemoryListFilters = {
+  /** Archived memories are hidden unless this is true. */
+  includeArchived?: boolean;
   query?: string;
   category?: string;
 };
@@ -60,6 +64,11 @@ const sensitiveMemoryPatterns = [
   /\b(?:sk|rk|pk)_[a-z0-9_-]{12,}\b/i,
   /\bey[a-z0-9_-]{20,}\.[a-z0-9_-]{10,}\.[a-z0-9_-]{10,}\b/i,
 ];
+
+/** True when text looks like a password, API key or token. Shared by every memory writer. */
+export function containsCredential(value: string): boolean {
+  return sensitiveMemoryPatterns.some((pattern) => pattern.test(normalize(value)));
+}
 
 function normalize(value: string): string {
   return value
@@ -246,7 +255,9 @@ export class PersistentMemoryStore {
     const rows = await db
       .select()
       .from(memoriesTable)
-      .where(eq(memoriesTable.ownerKey, this.ownerKey))
+      .where(filters.includeArchived
+        ? eq(memoriesTable.ownerKey, this.ownerKey)
+        : and(eq(memoriesTable.ownerKey, this.ownerKey), isNull(memoriesTable.archivedAt)))
       .orderBy(desc(memoriesTable.updatedAt))
       .limit(500);
 
@@ -271,6 +282,7 @@ export class PersistentMemoryStore {
         category,
         projectContext,
         importance,
+        source: input.source?.slice(0, 64) ?? null,
       })
       .returning();
 
@@ -321,6 +333,17 @@ export class PersistentMemoryStore {
       )
       .returning();
 
+    if (!memory) throw new MemoryNotFoundError();
+    return memory;
+  }
+
+  /** Hides a memory from retrieval without deleting it, or brings it back. */
+  async setArchived(id: string, archived: boolean): Promise<MemoryRecord> {
+    const [memory] = await db
+      .update(memoriesTable)
+      .set({ archivedAt: archived ? new Date() : null, updatedAt: new Date() })
+      .where(and(eq(memoriesTable.id, id), eq(memoriesTable.ownerKey, this.ownerKey)))
+      .returning();
     if (!memory) throw new MemoryNotFoundError();
     return memory;
   }

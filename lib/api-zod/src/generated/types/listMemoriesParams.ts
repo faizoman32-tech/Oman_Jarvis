@@ -15,4 +15,5 @@ query?: string;
  * @maxLength 64
  */
 category?: string;
+includeArchived?: boolean;
 };

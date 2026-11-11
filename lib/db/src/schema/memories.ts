@@ -18,6 +18,9 @@ export const memoriesTable = pgTable(
     category: text("category").notNull().default("Other"),
     projectContext: text("project_context"),
     importance: integer("importance").notNull().default(3),
+    /** Where the memory came from (e.g. "tool:remember_memory", "panel"). */
+    source: text("source"),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

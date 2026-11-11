@@ -2,6 +2,7 @@ import 'dotenv/config';
 import app from "./app";
 import { logger } from "./lib/logger";
 import { runService } from "./services/runs";
+import { startTelegramFromEnv } from "./services/telegram";
 
 const rawPort = process.env["PORT"];
 
@@ -32,4 +33,7 @@ app.listen(port, (err) => {
       if (count > 0) logger.info({ count }, "Marked interrupted tasks as failed");
     })
     .catch(() => logger.warn("Could not check for interrupted tasks"));
+
+  // Telegram runs only when TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USER_IDS are set.
+  startTelegramFromEnv(logger);
 });

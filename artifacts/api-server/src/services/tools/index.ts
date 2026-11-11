@@ -5,6 +5,7 @@ import { ToolRegistry } from "./registry";
 import { developmentConfirmationTestTool } from "./development-confirmation";
 import { isWebSearchConfigured, webSearchTool } from "./web-search";
 import { fileOpsTool } from "./file-ops";
+import { operationalTools } from "./operational-tools";
 
 export const DEVELOPMENT_APPROVAL_TEST_ENABLED =
   process.env.JARVIS_DEVELOPMENT_APPROVAL_TEST === "1";
@@ -21,6 +22,7 @@ export function createToolRegistry(): ToolRegistry {
     registry.register(webSearchTool);
   }
   registry.register(fileOpsTool);
+  for (const tool of operationalTools) registry.register(tool);
   if (DEVELOPMENT_APPROVAL_TEST_ENABLED) {
     registry.register(developmentConfirmationTestTool);
   }

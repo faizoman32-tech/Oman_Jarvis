@@ -12,6 +12,7 @@ export * from './approvalRequiredResponse';
 export * from './approvalRequiredResponseApproval';
 export * from './approvalStatusResponse';
 export * from './approvalStatusResponseStatus';
+export * from './archiveMemoryInput';
 export * from './assistantChatInput';
 export * from './assistantChatMessage';
 export * from './assistantChatMessageRole';

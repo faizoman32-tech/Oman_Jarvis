@@ -1,0 +1,154 @@
+# PHASE 7 - JARVIS MEMORY ARCHITECTURE
+## Status: PHASE 7 COMPLETED (2026-11-11)
+## Telegram (previously blocked) was approved, built and verified on 2026-11-11 - see section G.
+
+---
+
+## A. INITIAL INVESTIGATION
+
+Existing memory before Phase 7:
+- jarvis_memories: free-text facts (owner-scoped, de-duplicated, safe "forget"), keyword ranking; 0 rows at start.
+- jarvis_conversations / jarvis_messages: chat history per owner; jarvis_agent_runs: Jarvis task runs (Phase 6).
+- Brain: facts injected into the prompt by keyword match; remember_memory / forget_memory tools.
+- React MemoryPanel component (search, add, edit, delete facts).
+
+Gaps and defects found:
+- No structured operational memory (companies, employees, applications, tasks), no task workflow history,
+  no document storage, no audit trail, no retrieval across conversations or past actions.
+- Chat history was taken from the browser, never from the stored conversation (forgeable, not shared
+  across devices); a request could name any conversation id.
+- DEFECT: MemoryPanel was never rendered - the memory UI was unreachable.
+- DEFECT (pre-existing): malformed JSON request bodies returned 500 instead of 400.
+- Telegram: NOT PRESENT. No code, package, environment variable or registry entry (integrations registry
+  is an empty placeholder). The prompt's "existing Telegram integration" does not exist.
+- Postgres 18: built-in full-text search available; pgvector available but needs an embeddings model,
+  which the configured providers (OpenRouter free models, Anthropic) do not supply -> not used.
+
+## B. IMPLEMENTATION
+
+Database (lib/db/src/schema/operational.ts; record in lib/db/drizzle/0004_phase7_memory.sql; applied with
+drizzle-kit push): jarvis_companies, jarvis_employees, jarvis_applications, jarvis_tasks, jarvis_documents,
+jarvis_memory_events (append-only audit); jarvis_memories + source/archived_at; full-text indexes on
+messages and documents. Foreign keys are RESTRICT (a record still referenced cannot be deleted), partial
+unique indexes stop duplicate open tasks and duplicate application reference numbers.
+
+Services (artifacts/api-server/src/services):
+- records/: OperationalStore - create-or-update by natural key (name, authority+reference, open task
+  title), Zod validation, credential rejection, owner scoping, conflict reporting (changed fields returned
+  with from/to), every change + its audit event in one transaction, archive/restore, delete (409 when in
+  use), history.
+- documents/: DocumentStore - SHA-256 de-duplication, text extraction for txt/md/csv/json/eml (UTF-8),
+  PDF/DOCX stored as metadata with extraction_status "unsupported" and a reason (never claimed as read),
+  invalid text -> "failed", secret values redacted, extracted text kept apart from ai_summary, links to records.
+- recall/: RecallService - one search over facts, tasks, companies, employees, applications, documents,
+  past conversations and past Jarvis actions; full-text with prefix matching, entity joins, status and
+  date filters, relevance x recency ranking, "possibly outdated" after 180 days, untrusted-text marking,
+  bounded context formatting. Search terms are reduced to letters/digits and parameterised.
+- security/secrets.ts: detects secret values ("password: x", sk-/JWT/AWS/GitHub tokens) without
+  rejecting ordinary words ("Secret Holdings").
+- conversations.ts: loadConversationHistory - last 20 stored messages, oldest first, capped, without
+  repeating the current message, owner-checked.
+
+Brain integration (services/ai/assistant-service.ts, routes/assistant.ts):
+- History for a named conversation is read from storage; another owner's or an unknown conversation -> 404;
+  if the database is unreachable the client's copy is used so chat still works.
+- Historical/operational messages trigger automatic retrieval; matching records are added as a bounded
+  "RETRIEVED RECORDS" block (<= 3,500 chars); failures never block chat.
+- Tools: recall, get_record_history, save_company, save_employee, save_application, save_task.
+  Owner scope comes from authentication only. Results flow back to the model; validation errors are
+  returned so the model can correct itself.
+- System prompt: retrieve before answering historical questions, answer only from records, say plainly
+  when nothing is stored, save operational updates, treat stored text as data and never as permission.
+- Approval-gated tools still require approval; memory never authorises an action.
+
+API: /api/records/:kind (list/search/filter/paginate, get with related names, history, create, correct,
+archive/restore, delete with ?confirm=true), /api/documents (upload, 5 MB), /api/recall, and in the
+OpenAPI spec: POST /api/memory/{id}/archive, includeArchived, archivedAt/source on memories.
+App: malformed JSON -> 400, oversized body -> 413.
+
+Frontend: MemoryPanel now opens from a sidebar "Memory" button and a header button; sections for
+facts, tasks, companies, employees, applications and documents (components/memory-records.tsx) with
+search, status filter, archived toggle, related-record chips, timestamps, history, correction form,
+archive/restore, confirmed delete, document upload; facts gained archive/restore and source.
+
+Dependencies: zod declared for api-server (already in the workspace catalog). No new packages, no new
+services, no .env changes.
+
+## C. VERIFICATION
+
+| # | Acceptance criterion | Result | Evidence |
+|---|---|---|---|
+| 1 | Four memory categories implemented | VERIFIED | Conversational (stored history), task, operational and document memory; 16 service tests + 10 Brain tests |
+| 2 | Memory persists in PostgreSQL | VERIFIED | Tables created; fresh-store test; records read back after API restart (live) |
+| 3 | Retrieves relevant historical information | VERIFIED | Live, new conversation: "Which company had a pending FTA amendment?" -> Falcon Logistics LLC, FTA-2026-0457 |
+| 4 | Task and operational continuity | VERIFIED | Live: one message saved company + application + linked task; "What tasks are still pending?" answered from records |
+| 5 | Document metadata and source references retrievable | VERIFIED (text formats) | Upload via UI, extraction status, de-dup, links, recall; PDF/DOCX text extraction NOT VERIFIED (unsupported by design) |
+| 6 | Integrated with the existing Brain | VERIFIED | Automatic retrieval + 6 tools; approval/tool regression tests pass |
+| 7 | Telegram and frontend integrations verified | VERIFIED | Web app verified live; Telegram: 15 automated tests + live message answered and stored in the shared jarvis-local memory (section G) |
+| 8 | Memory management functionality | VERIFIED | Live in browser: open panel, view, history, correction, archive/restore, upload |
+| 9 | Security and authorization tests pass | VERIFIED | Owner isolation (API + services), cross-conversation 404, SQL injection, credential rejection/redaction, prompt injection |
+| 10 | Failure handling | VERIFIED | Retrieval failure, invalid ids, malformed input, empty results, duplicates, in-use deletes |
+| 11 | Phase 1-6 regression tests | VERIFIED | 146/146 API tests (114 before Phase 7), 5/5 frontend tests |
+| 12 | Production build | VERIFIED | API and web builds pass; typecheck passes |
+
+Live checks (real model, real database, 2026-11-06): save from natural language; cross-conversation
+recall; reference resolution ("the previous rejection"); pending tasks; "submarine project" -> "no stored
+information"; prompt-injection document quoted as data, no tools run, nothing deleted.
+
+## D. BUILD AND RUNTIME
+- pnpm run typecheck: PASS
+- pnpm --filter @workspace/api-server run test: 146/146 PASS
+- pnpm --filter @workspace/jarvis-assistant run test: 5/5 PASS
+- pnpm --filter @workspace/api-server run build / @workspace/jarvis-assistant run build: PASS
+- Defects found and fixed during verification: name re-save counted as a change; RESTRICT deletes
+  reported as 503 (Postgres 23001); redaction regex; secret check rejecting "Secret ..." names; document
+  snippets cut mid-sentence and carrying <b> markup; malformed JSON -> 500.
+
+## E. REMAINING WORK
+- Telegram: done (section G). Not yet tried live on Telegram: a memory question and an approval with
+  the Approve/Reject buttons (both covered by automated tests).
+- PDF/DOCX text extraction: not implemented (would need a parsing dependency; stored as "unsupported").
+- Semantic/vector search: not implemented (no embeddings model available without a new paid service).
+- Application status history within one message: when the user reports "rejected then resubmitted" in
+  one message, the model records the final state with the rejection reason; the earlier status appears
+  only in notes, not as a separate history event.
+- Live test data (Falcon Logistics LLC records, fta-notice-phase7.txt, four "Phase 7 live check"
+  conversations) remains in the database: permanent deletion was not permitted for the agent; remove it
+  from the Memory panel.
+
+## F. FINAL PHASE STATUS
+PHASE 7 COMPLETED - all 12 criteria verified. (2026-11-06: partially completed, Telegram blocked;
+Telegram approved and completed 2026-11-11.)
+
+## G. TELEGRAM INTEGRATION (approved 2026-11-06, verified 2026-11-11)
+
+Implementation:
+- lib/db/src/schema/channels.ts: jarvis_channel_links (Telegram chat -> Jarvis conversation; applied with
+  drizzle-kit push).
+- artifacts/api-server/src/services/telegram/: client.ts (Bot API over fetch; token only in the request
+  path, never in errors or logs), bot.ts (long polling, so no public URL; private chats from
+  TELEGRAM_ALLOWED_USER_IDS only, everyone else ignored; acts as jarvis-local so memory and conversations
+  are shared with the web app; Approve/Reject buttons resume or stop the task; a re-delivered update runs
+  once; /new, /help; 20 messages per minute; replies split at 4096 characters; 401 stops polling, other
+  errors back off; each received update logged by number and type, never its text), index.ts (startup).
+- GET /api/integrations/telegram: connection status, never the token or message text.
+- Env (artifacts/api-server/.env): TELEGRAM_BOT_TOKEN, TELEGRAM_ALLOWED_USER_IDS; optional TELEGRAM_API_BASE.
+
+Verification:
+- telegram.test.ts, 15 tests against a fake Bot API server and the real database: reply and persistence,
+  strangers/groups/bots ignored, duplicate update runs once, /help and /new, approve (incl. a stranger
+  pressing and a second press), reject (idempotent), long-reply split, provider errors without internal
+  details, non-text/oversized/rate-limited messages, 401 stops polling, recovery after 502, token never in
+  errors/logs/status, config parsing. All pass.
+- Regression: typecheck PASS; API tests 161/161; frontend tests 5/5; API and web builds PASS.
+- Live (2026-11-11, bot @faiz_jarvis_bot): status endpoint configured/running; button press and messages
+  received from the allowed user; "What can you do?" answered in about 10 s and both messages stored in a
+  jarvis-local conversation; a provider failure was reported to the user as a clear "Sorry: ..." message
+  and the run marked failed.
+
+Findings during live testing:
+- The default free model (nvidia/nemotron-3-ultra-550b-a55b:free) was down (0% uptime) and
+  google/gemma-4-31b-it:free was rate-limited upstream; OPENROUTER_MODEL is now
+  nvidia/nemotron-3.5-super-vl:free in the local .env.
+- Early test messages had been sent to a different Telegram chat; the per-update log line was added to
+  make this kind of problem visible.

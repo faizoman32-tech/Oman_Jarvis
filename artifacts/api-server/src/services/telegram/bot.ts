@@ -1,0 +1,434 @@
+import { and, eq, sql } from "drizzle-orm";
+import { channelLinksTable, conversationsTable, db, messagesTable } from "@workspace/db";
+import {
+  AssistantApprovalRequiredError,
+  AssistantServiceError,
+  continuationRunId,
+  continueApprovedTool,
+  runAssistant,
+  type AgentEvent,
+  type AgentScope,
+} from "../ai/assistant-service";
+import { ProviderError, type AIProvider } from "../ai/provider";
+import { createActivityLogger } from "../audit/activity";
+import { ApprovalStateError, type ApprovalService } from "../approvals";
+import { loadConversationHistory } from "../conversations";
+import { MAX_MESSAGE_LENGTH, sanitizeConversationText } from "../conversation/history";
+import { createIntegrationRegistry } from "../integrations";
+import { createPersistentMemoryStore, memoryOwnerKeyFor } from "../memory";
+import { RecallService } from "../recall";
+import type { RunService, RunTracker } from "../runs";
+import type { ToolRegistry } from "../tools";
+import {
+  TelegramApiError,
+  type InlineKeyboard,
+  type TelegramCallbackQuery,
+  type TelegramChat,
+  type TelegramClient,
+  type TelegramMessage,
+  type TelegramUpdate,
+  type TelegramUser,
+} from "./client";
+
+type Log = {
+  info: (meta: Record<string, unknown>, message: string) => void;
+  warn: (meta: Record<string, unknown>, message: string) => void;
+};
+
+export type TelegramBotOptions = {
+  client: TelegramClient;
+  /** Telegram user ids allowed to use the bot. Everyone else is ignored. */
+  allowedUserIds: ReadonlySet<number>;
+  /**
+   * The Jarvis client these Telegram users act as. "jarvis-local" is the local
+   * owner, so Telegram shares memory and conversations with the web app.
+   */
+  ownerClientId: string;
+  toolRegistry: ToolRegistry;
+  approvals: ApprovalService;
+  runs: RunService;
+  createProvider: () => AIProvider;
+  log: Log;
+  pollTimeoutSeconds?: number;
+  messagesPerMinute?: number;
+};
+
+export type TelegramStatus = {
+  configured: true;
+  running: boolean;
+  botUsername: string | null;
+  allowedUsers: number;
+  startedAt: string | null;
+  lastPollAt: string | null;
+  lastError: string | null;
+  handledMessages: number;
+  ignoredUpdates: number;
+};
+
+const CHANNEL = "telegram";
+const APPROVAL_DATA = /^ap:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):(a|r)$/i;
+const HELP = [
+  "I'm Jarvis. Send me a message and I'll answer with the same memory as the web app.",
+  "",
+  "/new - start a new conversation",
+  "/help - show this message",
+  "",
+  "Actions that need your approval come with Approve and Reject buttons.",
+].join("\n");
+
+function safeFailureMessage(error: unknown): string {
+  if (error instanceof ProviderError || error instanceof AssistantServiceError) return error.message;
+  return "Jarvis could not complete that request. Please try again.";
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      resolve();
+    }, { once: true });
+  });
+}
+
+/**
+ * Telegram front end for the Jarvis Brain. Long-polls the Bot API, so no public
+ * URL is needed. Only allowed users in private chats are served.
+ */
+export class TelegramBot {
+  private offset: number | undefined;
+  private controller: AbortController | undefined;
+  private loop: Promise<void> | undefined;
+  private readonly sent = new Map<number, number[]>();
+  private readonly state: TelegramStatus;
+
+  constructor(private readonly options: TelegramBotOptions) {
+    this.state = {
+      configured: true, running: false, botUsername: null, allowedUsers: options.allowedUserIds.size,
+      startedAt: null, lastPollAt: null, lastError: null, handledMessages: 0, ignoredUpdates: 0,
+    };
+  }
+
+  status(): TelegramStatus {
+    return { ...this.state };
+  }
+
+  start(): void {
+    if (this.loop) return;
+    this.controller = new AbortController();
+    this.state.running = true;
+    this.state.startedAt = new Date().toISOString();
+    this.loop = this.run(this.controller.signal);
+  }
+
+  async stop(): Promise<void> {
+    this.controller?.abort();
+    await this.loop;
+    this.loop = undefined;
+  }
+
+  private async run(signal: AbortSignal): Promise<void> {
+    try {
+      const me = await this.options.client.getMe(signal);
+      this.state.botUsername = me.username ?? null;
+      this.options.log.info({ bot: me.username, allowedUsers: this.state.allowedUsers }, "Telegram bot connected");
+    } catch (error) {
+      this.fail(error, "connect");
+      if (error instanceof TelegramApiError && error.status === 401) return;
+    }
+    let backoff = 1000;
+    while (!signal.aborted) {
+      try {
+        await this.pollOnce(signal);
+        backoff = 1000;
+        this.state.lastError = null;
+      } catch (error) {
+        if (signal.aborted) break;
+        this.fail(error, "poll");
+        if (error instanceof TelegramApiError && error.status === 401) break;
+        await sleep(backoff, signal);
+        backoff = Math.min(backoff * 2, 30_000);
+      }
+    }
+    this.state.running = false;
+  }
+
+  private fail(error: unknown, during: string): void {
+    const status = error instanceof TelegramApiError ? error.status : 0;
+    this.state.lastError = status === 401
+      ? "Telegram rejected the bot token (401). Check TELEGRAM_BOT_TOKEN; polling stopped."
+      : status === 409
+        ? "Another program is already reading this bot's messages (409). Stop it, or Jarvis cannot receive messages."
+        : error instanceof TelegramApiError ? `Telegram ${during} failed: ${error.description}` : `Telegram ${during} failed.`;
+    if (status === 401) this.state.running = false;
+    this.options.log.warn({ during, status }, "Telegram bot problem");
+  }
+
+  /** One long-poll round. Exposed for tests. */
+  async pollOnce(signal?: AbortSignal): Promise<void> {
+    const updates = await this.options.client.getUpdates(this.offset, this.options.pollTimeoutSeconds ?? 25, signal);
+    this.state.lastPollAt = new Date().toISOString();
+    for (const update of updates) {
+      // Acknowledge even if handling fails, so one bad update cannot block the bot.
+      this.offset = update.update_id + 1;
+      // Shows what arrived without logging any message text.
+      this.options.log.info({
+        updateId: update.update_id,
+        kind: update.message ? "message" : update.callback_query ? "button" : "other",
+        chatType: update.message?.chat.type ?? update.callback_query?.message?.chat.type ?? null,
+        fromAllowedUser: this.options.allowedUserIds.has(update.message?.from?.id ?? update.callback_query?.from.id ?? -1),
+      }, "Telegram update received");
+      try {
+        await this.handle(update);
+      } catch (error) {
+        this.options.log.warn({ updateId: update.update_id, errorName: error instanceof Error ? error.name : "unknown" }, "Telegram update failed");
+      }
+    }
+  }
+
+  private allowed(user: TelegramUser | undefined, chat: TelegramChat | undefined): boolean {
+    return Boolean(user && !user.is_bot && this.options.allowedUserIds.has(user.id) && chat?.type === "private");
+  }
+
+  async handle(update: TelegramUpdate): Promise<void> {
+    if (update.message) return this.onMessage(update.update_id, update.message);
+    if (update.callback_query) return this.onCallback(update.callback_query);
+  }
+
+  private overLimit(userId: number): boolean {
+    const now = Date.now();
+    const recent = (this.sent.get(userId) ?? []).filter((time) => now - time < 60_000);
+    recent.push(now);
+    this.sent.set(userId, recent);
+    return recent.length > (this.options.messagesPerMinute ?? 20);
+  }
+
+  private scope(conversationId: string, runId?: string): AgentScope {
+    return {
+      ownerKey: memoryOwnerKeyFor(this.options.ownerClientId),
+      clientOwnerKey: this.options.ownerClientId,
+      conversationId,
+      ...(runId ? { runId } : {}),
+    };
+  }
+
+  /** The conversation this chat writes into; "/new" or a deleted conversation starts another. */
+  private async conversationFor(chatId: number, firstText: string, forceNew = false): Promise<string> {
+    const external = String(chatId);
+    if (!forceNew) {
+      const [link] = await db.select().from(channelLinksTable)
+        .where(and(eq(channelLinksTable.channel, CHANNEL), eq(channelLinksTable.externalChatId, external)));
+      if (link) return link.conversationId;
+    }
+    const [conversation] = await db.insert(conversationsTable).values({
+      ownerKey: this.options.ownerClientId,
+      title: `Telegram: ${firstText.slice(0, 50) || "new chat"}`,
+    }).returning();
+    await db.insert(channelLinksTable).values({
+      channel: CHANNEL, externalChatId: external, ownerKey: this.options.ownerClientId, conversationId: conversation!.id,
+    }).onConflictDoUpdate({
+      target: [channelLinksTable.channel, channelLinksTable.externalChatId],
+      set: { conversationId: conversation!.id, updatedAt: new Date() },
+    });
+    return conversation!.id;
+  }
+
+  private async saveMessage(conversationId: string, role: "user" | "assistant", content: string): Promise<void> {
+    await db.insert(messagesTable).values({ conversationId, role, content: content.slice(0, role === "user" ? 4000 : 32_000) });
+    await db.update(conversationsTable).set({ updatedAt: sql`now()` }).where(eq(conversationsTable.id, conversationId));
+  }
+
+  private approvalKeyboard(approvalId: string): InlineKeyboard {
+    return { inline_keyboard: [[
+      { text: "Approve", callback_data: `ap:${approvalId}:a` },
+      { text: "Reject", callback_data: `ap:${approvalId}:r` },
+    ]] };
+  }
+
+  private async askApproval(chatId: number, error: AssistantApprovalRequiredError): Promise<void> {
+    const expires = error.approval.expiresAt.toISOString().slice(11, 16);
+    await this.options.client.sendMessage(
+      chatId,
+      `Approval needed: ${error.approval.preview.title}\n${error.approval.preview.summary}\n\nExpires at ${expires} UTC.`,
+      this.approvalKeyboard(error.approval.id),
+    );
+  }
+
+  private activity(updateId: number) {
+    return createActivityLogger({
+      info: (meta, message) => this.options.log.info({ ...meta, channel: CHANNEL, updateId }, message),
+      warn: (meta, message) => this.options.log.warn({ ...meta, channel: CHANNEL, updateId }, message),
+    });
+  }
+
+  private async onMessage(updateId: number, message: TelegramMessage): Promise<void> {
+    if (!this.allowed(message.from, message.chat)) {
+      this.state.ignoredUpdates += 1;
+      this.options.log.warn({ updateId, chatType: message.chat.type, userId: message.from?.id ?? null }, "Ignored Telegram message from an unauthorised sender");
+      return;
+    }
+    const chatId = message.chat.id;
+    const client = this.options.client;
+    const text = sanitizeConversationText(message.text ?? "");
+    if (!message.text) {
+      await client.sendMessage(chatId, "I can only read text messages here for now.");
+      return;
+    }
+    if (text === "/start" || text === "/help") {
+      await client.sendMessage(chatId, HELP);
+      return;
+    }
+    if (text === "/new") {
+      await this.conversationFor(chatId, "new chat", true);
+      await client.sendMessage(chatId, "Started a new conversation.");
+      return;
+    }
+    if (!text || text.length > MAX_MESSAGE_LENGTH) {
+      await client.sendMessage(chatId, `Please send a message under ${MAX_MESSAGE_LENGTH} characters.`);
+      return;
+    }
+    if (this.overLimit(message.from?.id ?? 0)) {
+      await client.sendMessage(chatId, "That's a lot of messages in a minute. Please wait a moment.");
+      return;
+    }
+
+    const conversationId = await this.conversationFor(chatId, text);
+    // The update id makes a re-delivered message a no-op instead of a second run.
+    const started = await this.options.runs.start({ ownerKey: this.options.ownerClientId, conversationId, clientRequestId: `telegram-${updateId}` });
+    if (!started.created) return;
+    await this.saveMessage(conversationId, "user", text);
+    this.state.handledMessages += 1;
+    await client.sendTyping(chatId).catch(() => undefined);
+
+    const run = started.run;
+    const tracker = this.options.runs.tracker(run);
+    const controller = new AbortController();
+    const unregister = this.options.runs.register(run.id, controller);
+    const scope = this.scope(conversationId, run.id);
+    try {
+      const history = (await loadConversationHistory(this.options.ownerClientId, conversationId, text)).history;
+      const result = await runAssistant({
+        message: text,
+        history,
+        provider: this.options.createProvider(),
+        toolRegistry: this.options.toolRegistry,
+        memory: createPersistentMemoryStore(scope.ownerKey),
+        integrations: createIntegrationRegistry(),
+        activity: this.activity(updateId),
+        approvals: this.options.approvals,
+        signal: controller.signal,
+        runId: run.id,
+        scope,
+        recall: async (query) => (await new RecallService({ memoryOwnerKey: scope.ownerKey, clientOwnerKey: scope.clientOwnerKey }).recall({ query, limit: 6 })).items,
+        onEvent: (event: AgentEvent) => {
+          if (event.type === "step") tracker.onStep(event.step);
+        },
+      });
+      await tracker.finish("completed", { reply: result.reply });
+      await this.saveMessage(conversationId, "assistant", result.reply);
+      await client.sendMessage(chatId, result.reply);
+    } catch (error) {
+      if (error instanceof AssistantApprovalRequiredError) {
+        await tracker.finish("awaiting_approval", { approvalId: error.approval.id });
+        await this.askApproval(chatId, error);
+        return;
+      }
+      const failure = controller.signal.aborted ? "You cancelled this task." : safeFailureMessage(error);
+      await tracker.finish(controller.signal.aborted ? "cancelled" : "failed", { error: failure });
+      await client.sendMessage(chatId, `Sorry: ${failure}`);
+    } finally {
+      unregister();
+    }
+  }
+
+  private async onCallback(query: TelegramCallbackQuery): Promise<void> {
+    const client = this.options.client;
+    if (!this.allowed(query.from, query.message?.chat)) {
+      this.state.ignoredUpdates += 1;
+      this.options.log.warn({ userId: query.from.id }, "Ignored Telegram button press from an unauthorised user");
+      await client.answerCallback(query.id, "Not allowed.").catch(() => undefined);
+      return;
+    }
+    const match = APPROVAL_DATA.exec(query.data ?? "");
+    const chatId = query.message!.chat.id;
+    if (!match) {
+      await client.answerCallback(query.id, "Unknown action.");
+      return;
+    }
+    const [, approvalId, choice] = match as unknown as [string, string, "a" | "r"];
+    await client.answerCallback(query.id, choice === "a" ? "Approving…" : "Rejecting…");
+    if (query.message) await client.clearButtons(chatId, query.message.message_id).catch(() => undefined);
+    const conversationId = await this.conversationFor(chatId, "approval");
+
+    if (choice === "r") {
+      try {
+        const status = await this.options.approvals.reject(approvalId);
+        if (status === "rejected") await this.options.runs.settleRejectedApproval(approvalId).catch(() => undefined);
+        const reply = status === "rejected" ? "Rejected. Jarvis stopped that task." : `That approval is already ${status}.`;
+        await this.saveMessage(conversationId, "assistant", reply);
+        await client.sendMessage(chatId, reply);
+      } catch (error) {
+        await client.sendMessage(chatId, error instanceof ApprovalStateError ? error.message : "Approvals are temporarily unavailable. Please try again.");
+      }
+      return;
+    }
+
+    let approval: Awaited<ReturnType<ApprovalService["claim"]>>;
+    try {
+      approval = await this.options.approvals.claim(approvalId);
+    } catch (error) {
+      await client.sendMessage(chatId, error instanceof ApprovalStateError ? error.message : "Approvals are temporarily unavailable. Please try again.");
+      return;
+    }
+    const runId = continuationRunId(approval.continuation);
+    const tracker: RunTracker | undefined = runId ? await this.options.runs.resume(runId).catch(() => undefined) : undefined;
+    await client.sendTyping(chatId).catch(() => undefined);
+    try {
+      if (!approval.continuation || typeof approval.continuation !== "object" || Array.isArray(approval.continuation)) {
+        throw new AssistantServiceError("tool_execution", 502, "Approval continuation is invalid.");
+      }
+      const completed = await continueApprovedTool({
+        provider: this.options.createProvider(),
+        toolRegistry: this.options.toolRegistry,
+        memory: createPersistentMemoryStore(memoryOwnerKeyFor(this.options.ownerClientId)),
+        activity: this.activity(0),
+        approvals: this.options.approvals,
+        traceId: approval.traceId,
+        toolName: approval.toolName,
+        validatedInput: approval.validatedInput,
+        continuation: approval.continuation as Record<string, unknown>,
+        scope: this.scope(conversationId, tracker?.runId),
+        onEvent: (event) => {
+          if (event.type === "step") tracker?.onStep(event.step);
+        },
+      });
+      await this.options.approvals.complete(approval.id, completed.toolSucceeded ? "executed" : "failed", completed.result);
+      await tracker?.finish("completed", { reply: completed.reply });
+      await this.saveMessage(conversationId, "assistant", completed.reply);
+      await client.sendMessage(chatId, completed.reply);
+    } catch (error) {
+      if (error instanceof AssistantApprovalRequiredError) {
+        await this.options.approvals.complete(approval.id, "executed", { continuedWithApproval: error.approval.id }).catch(() => undefined);
+        await tracker?.finish("awaiting_approval", { approvalId: error.approval.id });
+        await this.askApproval(chatId, error);
+        return;
+      }
+      const failure = safeFailureMessage(error);
+      await this.options.approvals.complete(approval.id, "failed", { error: failure }).catch(() => undefined);
+      await tracker?.finish("failed", { error: failure });
+      await client.sendMessage(chatId, `Sorry: ${failure}`);
+    }
+  }
+}
+
+/** Reads Telegram settings. Returns why it is off, or the parsed settings. */
+export function telegramConfigFromEnv(env: NodeJS.ProcessEnv = process.env):
+  | { enabled: false; reason: string }
+  | { enabled: true; token: string; allowedUserIds: Set<number>; apiBase: string } {
+  const token = env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!token) return { enabled: false, reason: "TELEGRAM_BOT_TOKEN is not set." };
+  const ids = (env.TELEGRAM_ALLOWED_USER_IDS ?? "").split(",").map((value) => value.trim()).filter(Boolean);
+  if (ids.length === 0) return { enabled: false, reason: "TELEGRAM_ALLOWED_USER_IDS is not set, so nobody would be allowed to use the bot." };
+  if (ids.some((id) => !/^\d{1,15}$/.test(id))) return { enabled: false, reason: "TELEGRAM_ALLOWED_USER_IDS must be comma-separated numeric Telegram user ids." };
+  return { enabled: true, token, allowedUserIds: new Set(ids.map(Number)), apiBase: env.TELEGRAM_API_BASE?.trim() || "https://api.telegram.org" };
+}

@@ -8,6 +8,9 @@ import {
   ListMemoriesResponse,
   UpdateMemoryBody,
   UpdateMemoryParams,
+  ArchiveMemoryBody,
+  ArchiveMemoryParams,
+  ArchiveMemoryResponse,
   UpdateMemoryResponse,
 } from "@workspace/api-zod";
 import type { AuthenticatedRequest } from "../middlewares/auth";
@@ -34,6 +37,8 @@ function toResponse(memory: MemoryRecord) {
     importance: memory.importance,
     createdAt: memory.createdAt.toISOString(),
     updatedAt: memory.updatedAt.toISOString(),
+    archivedAt: memory.archivedAt?.toISOString() ?? null,
+    source: memory.source ?? null,
   };
 }
 
@@ -55,6 +60,8 @@ router.get("/memory", async (req, res): Promise<void> => {
     const memories = await memoryStoreFor(req).getAll({
       query: parsed.data.query,
       category: parsed.data.category,
+      // Read literally: the generated parser would coerce "false" to true.
+      includeArchived: req.query.includeArchived === "true",
     });
     res.json(ListMemoriesResponse.parse(memories.map(toResponse)));
   } catch (error) {
@@ -72,7 +79,7 @@ router.post("/memory", async (req, res): Promise<void> => {
   }
 
   try {
-    const { memory, created } = await memoryStoreFor(req).remember(parsed.data);
+    const { memory, created } = await memoryStoreFor(req).remember({ ...parsed.data, source: "panel" });
     res.status(created ? 201 : 200).json(CreateMemoryResponse.parse(toResponse(memory)));
   } catch (error) {
     if (error instanceof MemoryInputError) {
@@ -105,6 +112,25 @@ router.patch("/memory/:id", async (req, res): Promise<void> => {
     res.json(UpdateMemoryResponse.parse(toResponse(memory)));
   } catch (error) {
     if (error instanceof MemoryInputError || error instanceof MemoryNotFoundError) {
+      res.status(error.status).json({ error: error.message });
+      return;
+    }
+    reportStorageFailure(req, res);
+  }
+});
+
+router.post("/memory/:id/archive", async (req, res): Promise<void> => {
+  const path = ArchiveMemoryParams.safeParse(req.params);
+  const parsed = ArchiveMemoryBody.safeParse(req.body);
+  if (!path.success || !parsed.success) {
+    res.status(400).json({ error: "Send a valid memory id and { \"archived\": true|false }." });
+    return;
+  }
+  try {
+    const memory = await memoryStoreFor(req).setArchived(path.data.id, parsed.data.archived);
+    res.json(ArchiveMemoryResponse.parse(toResponse(memory)));
+  } catch (error) {
+    if (error instanceof MemoryNotFoundError) {
       res.status(error.status).json({ error: error.message });
       return;
     }

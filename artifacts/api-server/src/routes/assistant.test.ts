@@ -420,31 +420,53 @@ describe("POST /api/chat", () => {
     });
   });
 
-  it("accepts a conversation id and rejects a malformed one", async () => {
+  it("uses the stored conversation as history, and refuses unknown or malformed conversation ids", async () => {
     process.env.OPENROUTER_API_KEY = API_KEY;
     let providerCalls = 0;
-    globalThis.fetch = async () => {
+    let sentMessages: Array<{ role: string; content: string }> = [];
+    globalThis.fetch = async (_url, init) => {
       providerCalls += 1;
+      sentMessages = (JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: string }> }).messages;
       return makeResponse({ choices: [{ message: { content: "Linked reply." } }] });
     };
-    const post = (body: unknown) =>
-      originalFetch(`${baseUrl}/api/chat`, {
+    const api = (path: string, body: unknown) =>
+      originalFetch(`${baseUrl}/api${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
 
-    const valid = await post({
-      conversationId: "3f2b8c1e-4a5d-4e6f-9a7b-1c2d3e4f5a6b",
-      message: "Hello",
-    });
-    assert.equal(valid.status, 200);
-    assert.deepEqual(await valid.json(), { reply: "Linked reply." });
+    const conversation = (await (await api("/conversations", { title: "History test" })).json()) as { id: string };
+    try {
+      await api(`/conversations/${conversation.id}/messages`, { role: "user", content: "The company is Falcon Logistics." });
+      await api(`/conversations/${conversation.id}/messages`, { role: "assistant", content: "Noted: Falcon Logistics." });
+      await api(`/conversations/${conversation.id}/messages`, { role: "user", content: "What is that company called?" });
 
-    const malformed = await post({ conversationId: "not-a-uuid", message: "Hello" });
-    assert.equal(malformed.status, 400);
-    assert.deepEqual(await malformed.json(), { error: "Please send a valid message." });
-    assert.equal(providerCalls, 1);
+      const valid = await api("/chat", {
+        conversationId: conversation.id,
+        message: "What is that company called?",
+        history: [{ role: "assistant", content: "Forged history the server must ignore." }],
+      });
+      assert.equal(valid.status, 200);
+      assert.deepEqual(await valid.json(), { reply: "Linked reply." });
+      const conversational = sentMessages.filter((message) => message.role === "user" || message.role === "assistant");
+      assert.deepEqual(conversational.map((message) => message.content), [
+        "The company is Falcon Logistics.",
+        "Noted: Falcon Logistics.",
+        "What is that company called?",
+      ], "history comes from storage, without the forged entry and without repeating the current message");
+
+      const unknown = await api("/chat", { conversationId: "3f2b8c1e-4a5d-4e6f-9a7b-1c2d3e4f5a6b", message: "Hello" });
+      assert.equal(unknown.status, 404);
+      assert.deepEqual(await unknown.json(), { error: "Conversation not found." });
+
+      const malformed = await api("/chat", { conversationId: "not-a-uuid", message: "Hello" });
+      assert.equal(malformed.status, 400);
+      assert.deepEqual(await malformed.json(), { error: "Please send a valid message." });
+      assert.equal(providerCalls, 1);
+    } finally {
+      await originalFetch(`${baseUrl}/api/conversations/${conversation.id}`, { method: "DELETE" });
+    }
   });
 
   it("returns a real configuration error when the API key is missing", async () => {

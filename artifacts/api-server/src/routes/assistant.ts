@@ -26,6 +26,11 @@ import { createToolRegistry, type ToolRegistry } from "../services/tools";
 import { ApprovalStateError, createApprovalService, type ApprovalService } from "../services/approvals";
 import { approvalRateLimiter, strictRateLimiter } from "../middlewares/rate-limit";
 import { runService, type RunService, type RunTracker } from "../services/runs";
+import type { Request } from "express";
+import type { AgentScope, RecallLookup } from "../services/ai/assistant-service";
+import { RecallService } from "../services/recall";
+import { loadConversationHistory } from "../services/conversations";
+import type { ConversationHistoryItem } from "../services/conversation/history";
 
 export type AssistantRouterOptions = {
   toolRegistry?: ToolRegistry;
@@ -111,6 +116,35 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): IRo
   const ownerOf = (req: unknown): string =>
     (req as AuthenticatedRequest).auth?.clientId ?? "anonymous";
 
+  /** Memory identity for this request, from authentication only. */
+  const scopeFor = (req: unknown, extra: { conversationId?: string; runId?: string } = {}): AgentScope => {
+    const clientId = (req as AuthenticatedRequest).auth?.clientId;
+    return { ownerKey: memoryOwnerKeyFor(clientId), clientOwnerKey: clientId ?? "anonymous", ...extra };
+  };
+
+  const recallFor = (scope: AgentScope): RecallLookup => async (query) =>
+    (await new RecallService({ memoryOwnerKey: scope.ownerKey, clientOwnerKey: scope.clientOwnerKey }).recall({ query, limit: 6 })).items;
+
+  /**
+   * History comes from the stored conversation when one is named, so it cannot be
+   * forged by the client and another owner's conversation cannot be read. If the
+   * database is unreachable, the client's copy is used so the chat still works.
+   */
+  const historyFor = async (
+    req: Request,
+    chat: Extract<ParsedChat, { ok: true }>,
+  ): Promise<{ ok: true; history: ConversationHistoryItem[] } | { ok: false }> => {
+    if (!chat.conversationId) return { ok: true, history: chat.history };
+    try {
+      const loaded = await loadConversationHistory(ownerOf(req), chat.conversationId, chat.message);
+      if (!loaded.found) return { ok: false };
+      return { ok: true, history: sanitizeConversationHistory(loaded.history) };
+    } catch (error) {
+      req.log.warn({ errorName: error instanceof Error ? error.name : "unknown" }, "Stored history unavailable; using the client's copy");
+      return { ok: true, history: chat.history };
+    }
+  };
+
   router.post("/approvals/:id/approve", approvalRateLimiter.middleware(), async (req, res): Promise<void> => {
     if (!isLocalJarvisOrigin(req)) {
       res.status(403).json({ error: "Approval is available only from the local Jarvis app." });
@@ -174,6 +208,7 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): IRo
         continuation: approval.continuation,
         signal: controller.signal,
         onEvent,
+        scope: scopeFor(req, tracker ? { runId: tracker.runId } : {}),
       });
       await approvals.complete(approval.id, completed.toolSucceeded ? "executed" : "failed", completed.result);
       await tracker?.finish("completed", { reply: completed.reply });
@@ -240,7 +275,14 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): IRo
     res.status(400).json({ error: chat.error });
     return;
   }
-  const { message, history } = chat;
+  const resolved = await historyFor(req, chat);
+  if (!resolved.ok) {
+    res.status(404).json({ error: "Conversation not found." });
+    return;
+  }
+  const { message } = chat;
+  const { history } = resolved;
+  const scope = scopeFor(req, chat.conversationId ? { conversationId: chat.conversationId } : {});
 
   const activity = createActivityLogger({
     info: (metadata, messageText) => req.log.info(metadata, messageText),
@@ -271,6 +313,8 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): IRo
       activity,
       approvals,
       signal: controller.signal,
+      scope,
+      recall: recallFor(scope),
     });
 
     if (clientDisconnected || res.writableEnded) {
@@ -331,6 +375,12 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): IRo
       res.status(400).json({ error: chat.error });
       return;
     }
+    const resolved = await historyFor(req, chat);
+    if (!resolved.ok) {
+      res.status(404).json({ error: "Conversation not found." });
+      return;
+    }
+    const { history } = resolved;
     const ownerKey = ownerOf(req);
 
     let started: Awaited<ReturnType<RunService["start"]>>;
@@ -403,9 +453,12 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): IRo
     };
 
     try {
+      const scope = scopeFor(req, { runId: run.id, ...(chat.conversationId ? { conversationId: chat.conversationId } : {}) });
       const result = await runAssistant({
+        scope,
+        recall: recallFor(scope),
         message: chat.message,
-        history: chat.history,
+        history,
         provider: createProvider(),
         toolRegistry,
         memory: createPersistentMemoryStore(memoryOwnerKeyFor((req as AuthenticatedRequest).auth?.clientId)),

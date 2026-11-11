@@ -6,6 +6,7 @@ import {
   useCreateMemory,
   useDeleteMemory,
   useListMemories,
+  useArchiveMemory,
   rejectAssistantAction,
   useUpdateMemory,
   type MemoryResponse,
@@ -35,6 +36,8 @@ import {
 } from 'lucide-react';
 import { customFetch } from '../../../lib/api-client-react/src/custom-fetch';
 import { ErrorBoundary } from '@/components/error-boundary';
+import { RecordsSection, type RecordSection } from '@/components/memory-records';
+import { Archive, ArchiveRestore } from 'lucide-react';
 import {
   describeStep,
   streamAgentChat,
@@ -424,10 +427,14 @@ function MemoryPanel({
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('all');
   const [draft, setDraft] = useState<MemoryDraft | null>(null);
+  const [section, setSection] = useState<'facts' | RecordSection>('facts');
+  const [showArchived, setShowArchived] = useState(false);
   const memoryQuery = useListMemories({
     query: search.trim() || undefined,
     category: category === 'all' ? undefined : category,
+    ...(showArchived ? { includeArchived: true } : {}),
   });
+  const archiveMemory = useArchiveMemory();
   const createMemory = useCreateMemory();
   const updateMemory = useUpdateMemory();
   const deleteMemory = useDeleteMemory();
@@ -437,6 +444,7 @@ function MemoryPanel({
     new Set([...memoryCategories, ...memories.map((memory) => memory.category)]),
   );
   const mutationPending =
+    archiveMemory.isPending ||
     createMemory.isPending ||
     updateMemory.isPending ||
     deleteMemory.isPending ||
@@ -444,6 +452,19 @@ function MemoryPanel({
 
   const refreshMemories = () => {
     void queryClient.invalidateQueries({ queryKey: ['/api/memory'] });
+  };
+
+  const toggleArchived = (memory: MemoryResponse) => {
+    if (mutationPending) return;
+    archiveMemory.mutate(
+      { id: memory.id, data: { archived: !memory.archivedAt } },
+      {
+        onSuccess: () => {
+          refreshMemories();
+          onNotice(memory.archivedAt ? 'Memory restored.' : 'Memory archived. Jarvis will no longer use it in answers.');
+        },
+      },
+    );
   };
 
   const startCreate = () => {
@@ -565,8 +586,8 @@ function MemoryPanel({
             <h2 className="font-serif text-2xl font-bold tracking-[-0.04em]">
               What Jarvis keeps in mind
             </h2>
-            <p className="mt-1.5 max-w-[360px] text-[12px] leading-relaxed text-[hsl(var(--muted-foreground))]">
-              Only explicit memories are saved. They stay separate from your chat history.
+            <p className="mt-1.5 max-w-[380px] text-[12px] leading-relaxed text-[hsl(var(--muted-foreground))]">
+              Facts, tasks, companies, employees, applications and documents Jarvis can recall. Every change keeps its history.
             </p>
           </div>
           <button
@@ -580,6 +601,29 @@ function MemoryPanel({
           </button>
         </header>
 
+        <nav className="flex gap-1 overflow-x-auto border-b border-[hsl(var(--border)/0.55)] px-5 py-2 sm:px-7" aria-label="Memory sections">
+          {(['facts', 'tasks', 'companies', 'employees', 'applications', 'documents'] as const).map((item) => (
+            <button
+              key={item}
+              type="button"
+              onClick={() => setSection(item)}
+              className={`shrink-0 rounded-full px-2.5 py-1 font-mono text-[9px] uppercase tracking-[0.1em] transition-colors ${
+                section === item
+                  ? 'bg-[hsl(var(--secondary))] text-[hsl(var(--secondary-foreground))]'
+                  : 'text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--muted))]'
+              }`}
+              aria-pressed={section === item}
+              data-testid={`tab-memory-${item}`}
+            >
+              {item}
+            </button>
+          ))}
+        </nav>
+
+        {section !== 'facts' ? (
+          <RecordsSection section={section} onNotice={onNotice} />
+        ) : (
+        <>
         <div className="flex items-center gap-2 border-b border-[hsl(var(--border)/0.55)] px-5 py-3 sm:px-7">
           <div className="relative flex-1">
             <Search
@@ -612,8 +656,17 @@ function MemoryPanel({
         </div>
 
         <div className="flex items-center justify-between px-5 py-3 sm:px-7">
-          <span className="font-mono text-[9px] uppercase tracking-[0.13em] text-[hsl(var(--muted-foreground))]">
+          <span className="flex items-center gap-3 font-mono text-[9px] uppercase tracking-[0.13em] text-[hsl(var(--muted-foreground))]">
             {memoryQuery.isPending ? 'loading' : `${memories.length} saved`}
+            <label className="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={showArchived}
+                onChange={(event) => setShowArchived(event.target.checked)}
+                data-testid="checkbox-memory-archived"
+              />
+              archived
+            </label>
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -763,10 +816,26 @@ function MemoryPanel({
                 data-testid={`memory-${memory.id}`}
               >
                 <div className="flex items-start justify-between gap-3">
-                  <span className="rounded-full bg-[hsl(var(--primary)/0.1)] px-2 py-1 font-mono text-[8px] uppercase tracking-[0.11em] text-[hsl(var(--primary))]">
-                    {memory.category}
+                  <span className="flex items-center gap-1">
+                    <span className="rounded-full bg-[hsl(var(--primary)/0.1)] px-2 py-1 font-mono text-[8px] uppercase tracking-[0.11em] text-[hsl(var(--primary))]">
+                      {memory.category}
+                    </span>
+                    {memory.archivedAt && (
+                      <span className="rounded-full bg-[hsl(var(--muted))] px-2 py-1 font-mono text-[8px] uppercase tracking-[0.11em]">
+                        archived
+                      </span>
+                    )}
                   </span>
                   <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleArchived(memory)}
+                      className="rounded-md p-1.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--foreground))]"
+                      aria-label={memory.archivedAt ? 'Restore memory' : 'Archive memory'}
+                      data-testid={`button-archive-memory-${memory.id}`}
+                    >
+                      {memory.archivedAt ? <ArchiveRestore size={12} /> : <Archive size={12} />}
+                    </button>
                     <button
                       type="button"
                       onClick={() => startEdit(memory)}
@@ -792,6 +861,7 @@ function MemoryPanel({
                   <span className="truncate">
                     {memory.projectContext ? `${memory.projectContext} · ` : ''}
                     updated {new Date(memory.updatedAt).toLocaleDateString()}
+                    {memory.source ? ` · from ${memory.source.replace('tool:', '')}` : ''}
                   </span>
                   <span className="flex shrink-0 items-center gap-1">
                     <span>weight</span>
@@ -813,6 +883,8 @@ function MemoryPanel({
             ))}
           </div>
         </div>
+        </>
+        )}
       </section>
     </div>
   );
@@ -829,6 +901,7 @@ function Home() {
   const [notice, setNotice] = useState('');
   const [assistantStatus, setAssistantStatus] = useState<AssistantStatus>('online');
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   const [approvalBusy, setApprovalBusy] = useState(false);
   const lastMessageRef = useRef('');
   const activeConversationIdRef = useRef<string | undefined>(undefined);
@@ -1448,6 +1521,15 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
                 Your private command centre for the workday.
               </p>
             </div>
+            <button
+              type="button"
+              onClick={() => setMemoryOpen(true)}
+              className="mt-2 flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2.5 text-left text-[12px] font-semibold transition-colors hover:bg-[hsl(var(--sidebar-accent))]"
+              data-testid="button-open-memory"
+            >
+              <Brain size={14} className="text-[hsl(var(--sidebar-primary))]" />
+              Memory
+            </button>
           </div>
 
           <div className="mt-7 min-h-0 flex-1">
@@ -1548,6 +1630,16 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
                   </button>
                 ))}
               </div>
+              <button
+                type="button"
+                onClick={() => setMemoryOpen(true)}
+                className="flex items-center gap-1.5 rounded-full border border-[hsl(var(--border))] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.1em] text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
+                aria-label="Open memory"
+                data-testid="button-open-memory-header"
+              >
+                <Brain size={13} />
+                <span className="hidden sm:inline">memory</span>
+              </button>
               <button
                 type="button"
                 onClick={startNewConversation}
@@ -1807,6 +1899,7 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
           </div>
         </main>
       </div>
+      {memoryOpen && <MemoryPanel onClose={() => setMemoryOpen(false)} onNotice={setNotice} />}
     </div>
   );
 }
