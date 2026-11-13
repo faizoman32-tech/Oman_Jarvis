@@ -1,0 +1,267 @@
+# PHASE 8 - JARVIS REAL BUSINESS TOOLS
+## Status: PHASE 8 PARTIALLY COMPLETED (2026-11-13) - 4 integrations verified live; browser automation not implemented; government portals blocked
+
+---
+
+## A. ARCHITECTURE INVESTIGATION (2026-11-11)
+
+### A1. Existing tool architecture (artifacts/api-server/src/services/tools)
+- Registry (registry.ts): unique names (duplicate registration throws), every tool declares a permission;
+  confirmation tools must provide an approval preview. Discovery = getProviderDefinitions() (what the
+  model sees). resolveAction() / execute(): resolve -> validate input (tool's own strict parser; unknown
+  fields rejected) -> evaluatePermission() -> run with timeout (default 10 s, per-tool timeoutMs) and
+  cooperative cancellation -> structured result {ok, data | error{code,message}, metadata{traceId,
+  durationMs, permission}}. Trace events for every stage (resolved, validated, authorized, started,
+  succeeded/failed/timed out/cancelled).
+- Permissions (permission.ts): "safe" (runs), "confirmation_required" (needs approval), "privileged"
+  (always denied: nothing in the app can grant it). Authorization comes only from application state,
+  never from model arguments.
+- Approvals (services/approvals): DB-backed, 5-minute expiry, fingerprint of tool + permission + validated
+  input; after approval the STORED validated input runs, so the model cannot swap arguments or tools.
+  Atomic pending -> approved -> executing -> executed/failed; a second approve cannot run it again.
+  Approve/Reject from the web app and from Telegram buttons; the paused task (run) resumes.
+- Brain tool calling (services/ai/assistant-service.ts): provider tool calls -> registry; validation and
+  tool errors are returned to the model so it can recover; approval pauses the run.
+- Existing tools: calculator, get_current_time, remember_memory, forget_memory, web_search (only when
+  BRAVE_SEARCH_API_KEY is set), file_ops (sandboxed to artifacts/jarvis-sandbox), recall,
+  get_record_history, save_company, save_employee, save_application, save_task;
+  development_confirmation_test (dev flag only).
+- Runs (services/runs): each chat request is a run with its tool steps (no arguments or results stored).
+- Integrations registry (services/integrations): only tracks which integrations are running
+  ("telegram"); no per-integration status model, no connection management.
+- Telegram (services/telegram): long polling, allowlisted private chats, acts as the local owner
+  (jarvis-local), Approve/Reject buttons, status endpoint GET /api/integrations/telegram. Verified live
+  in Phase 7. It can only REPLY; Jarvis cannot send a notification on its own.
+- Memory (Phase 7, verified): facts, companies, employees, applications, tasks, documents, append-only
+  audit events, recall search. Documents: text formats only; PDF/DOCX stored as "unsupported".
+- Auth (middlewares/auth.ts): single-user local design. A dev session cookie (-> jarvis-local) and a dev
+  API key (-> jarvis-dev), both refused when NODE_ENV=production. Owner scope for tools comes from auth.
+- Frontend: chat, steps, approvals, conversations sidebar, Memory panel. NO tools / integrations /
+  execution-history screen.
+- Logging: pino, structured; activity logger for Brain events; secrets are not logged.
+
+### A2. Gaps
+- No Gmail, Google Sheets, PDF/DOCX text, or browser automation. No package for any of them is installed
+  (no googleapis, google-auth-library, PDF or DOCX parser, Playwright/Puppeteer).
+- No outbound Telegram notifications.
+- No connection management (OAuth, token storage, refresh, revoke, status) - needed for Google.
+- No risk classification beyond the 3 permissions; no frontend list of tools, integrations or failed
+  operations.
+- "privileged" tools can never run (no grant path) - acceptable for now; nothing uses it.
+
+### A3. Security findings
+- No vulnerability found in the tool path: input validated before permission check, permission from app
+  state only, approvals bound to exact input, one-time execution, file sandbox with traversal checks.
+- Production has no real login: dev credentials are disabled in production and nothing replaces them.
+  Fine for local single-user use; must be solved before any deployment (out of Phase 8 scope).
+- Prompt injection: text from emails/sheets/pages will reach the model. Mitigation already in the Brain
+  (stored/external text treated as data); every write or send stays behind approval.
+
+### A4. External services: what is possible (no endpoints invented)
+| Service | Official access | Feasible in Phase 8 | Needs |
+|---|---|---|---|
+| Telegram notifications | Bot API (already in use) | YES, now | nothing new |
+| Gmail | Gmail API, OAuth 2.0 (Google Cloud project, free) | YES after setup | Google OAuth client id/secret; your consent; `googleapis` or `google-auth-library` package |
+| Google Sheets | Sheets API, same OAuth | YES after setup | same as Gmail |
+| PDF / DOCX text | local parsing | YES | a parser package (e.g. `unpdf`, `mammoth`), no account |
+| Browser automation | Playwright (local Chromium) | PARTIAL | `playwright` + ~150 MB browser download; only for sites you authorise; stops at login/CAPTCHA/OTP |
+| MOHRE, GDRFA, AMER, ICP, FTA | No public APIs. Services sit behind UAE PASS / login / OTP / CAPTCHA | BLOCKED for direct access | an official partner/API agreement; otherwise an honest assisted workflow (records + documents + reminders), never automated login |
+
+### A5. Duplicate functionality
+- None found. Phase 7 operational records (companies/employees/applications/tasks) will be the source
+  of truth that Sheets/Gmail results are linked to; no second store will be added.
+
+## B. IMPLEMENTATION PLAN (one integration at a time)
+1. Telegram notifications - send_telegram_notification tool (no new credentials; live-verifiable now).
+2. PDF / DOCX text extraction for documents (needs approval for one parser package each).
+3. Google connection (OAuth, encrypted token storage, refresh, revoke, status) - needs your Google Cloud
+   OAuth client and approval for the Google package.
+4. Gmail: search, read, attachments list, drafts (approval), send (explicit approval, no blind retry).
+5. Google Sheets: list, read, search, expiry filter, update/append (approval, read-back verification,
+   audit event).
+6. Tools & Integrations panel in the web app: tools with risk category, integration status, recent
+   runs and failures, pending approvals.
+7. Browser automation (only with approval for Playwright and a list of allowed sites).
+8. Government services: assisted workflow + BLOCKED report for direct access.
+
+Risk categories mapped onto the existing permissions (no new mechanism):
+- Category 1 read-only -> "safe".
+- Category 2 reversible changes -> "confirmation_required" (approval card with exact details).
+- Category 3 high impact (send email, delete, submit, pay) -> "confirmation_required" with an explicit
+  operation-specific preview; never retried blindly.
+
+## C. INTEGRATIONS
+
+### C1. Telegram notifications - VERIFIED (2026-11-11)
+Operation: send_telegram_notification - Jarvis messages the owner's own Telegram chat (task finished,
+summary, report text). Category 1: recipients come only from TELEGRAM_ALLOWED_USER_IDS; the model has
+no recipient field. Permission "safe" (no approval), owner-only (local owner clients jarvis-local /
+jarvis-dev; any other client -> permission_denied), 10 per minute, 20 s timeout, never retried (a send is
+not idempotent), result verified by Telegram returning message ids; partial or failed delivery is
+reported as a failure, never as success. Registered only when the Telegram bot is configured.
+Authentication: existing bot token (TELEGRAM_BOT_TOKEN), no new credential.
+Method: official Telegram Bot API sendMessage, through the running bot.
+
+Files:
+- services/tools/telegram-notify.ts (new tool), services/tools/index.ts (registration)
+- services/telegram/bot.ts (notifyOwners), services/telegram/index.ts (wires the notifier on start/stop)
+- services/integrations/index.ts (owner-notifier hook, so tools do not import the bot)
+- services/memory/index.ts (isLocalOwnerClient helper)
+- tests: services/tools/telegram-notify.test.ts (9 tests), services/telegram/telegram.test.ts (+2)
+
+Tests (all pass): verified delivery; no recipient field offered to the model; refused for missing scope,
+other clients, anonymous and a non-local Telegram owner; invalid/extra arguments incl. chatId and
+recipients; Telegram not connected; blocked chat and partial delivery reported as failures; notifier crash
+contained without leaking details; 10-per-minute limit; registration only when configured; real bot
+notifyOwners against the fake Bot API (only the allowed user receives it; 403 reported; no token in the
+result); through the Brain, a non-owner session's call is refused and the request fails closed.
+
+Live (2026-11-11 16:48 Dubai, real model + real Telegram): web chat "Please send me a Telegram
+notification that says: Phase 8 live test - Telegram notifications work." -> tool_validated ->
+tool_authorized -> tool_execution_succeeded (631 ms), log "Telegram notification sent delivered: 1
+failed: 0", reply confirmed. Defect found: the model called the UTC timestamp "Dubai time"; the result
+field is now sentAtUtc.
+
+Memory: the run records the tool step (Phase 6 runs); notifications are not written as business records.
+
+### C2. PDF and DOCX text reading - VERIFIED (2026-11-11, packages approved by the user)
+Operations: text from PDF (all pages) and DOCX documents uploaded to the Memory panel / POST
+/api/documents; the text is stored on the document and found by recall, so Jarvis can answer from it.
+Category 1 (read-only, local). No account or credential.
+Method: local parsing - `unpdf` 2.1 (PDF.js, no native code) and `mammoth` 1.13 (DOCX raw text), loaded
+only when a PDF/DOCX arrives. No OCR (not technically available without a new large dependency).
+Safety and honesty:
+- The file's bytes are checked (PDF "%PDF-" header, DOCX ZIP signature), not only the claimed type/name.
+- A PDF with no text layer (scanned image) -> "failed": "No text was found in this N-page PDF. It is
+  probably a scanned image; OCR is not available" - never reported as read.
+- Damaged, password-protected, fake or non-Word ZIP files -> "failed" with a plain reason; parse limited
+  to 20 s; old .doc stays "unsupported" with advice to save as .docx/PDF.
+- Extracted text goes through the existing secret redaction and size cap; stored text stays data (the
+  Brain treats document text as untrusted).
+- A PDF/DOCX saved earlier as "unsupported" is read when the same file is uploaded again, with an
+  "updated" audit event (owner-scoped).
+Files: services/documents/index.ts (async extractText, PDF/DOCX branches, re-read), routes/records.test.ts (fake PDF -> "failed"; PNG checks "unsupported"), package.json
+(+unpdf, +mammoth), services/records/records.test.ts (2 expectations updated: a fake PDF is now
+"failed", not "unsupported"), services/documents/document-extraction.test.ts (13 new tests).
+Tests (all pass, with real PDF/DOCX files built by the test - no mocks of the parsers): multi-page PDF,
+PDF found by extension, scanned PDF, fake and damaged PDF, timeout, secret redaction, prompt-injection
+text kept as data, DOCX paragraphs, empty/fake/non-Word DOCX, old .doc, store saves PDF text, earlier
+"unsupported" upload re-read with audit event, owner separation.
+Live (2026-11-11 17:18 Dubai, production build, real database, real model): uploaded
+phase8-live-check.pdf and phase8-live-check.docx through POST /api/documents -> both "extracted" with
+the exact text; chat "when does the labour card of Zayed Phase8 Test expire, and what does the docx ask
+for?" -> "2026-12-20 - from phase8-live-check.pdf" and "the missing Emirates ID copy - from
+phase8-live-check.docx". Both files are test data - delete them from the Memory panel.
+Not covered: encrypted PDFs (no test file; handled by the PasswordException branch), OCR of scans.
+
+### C3-C5. Google connection, Gmail and Google Sheets - VERIFIED LIVE (2026-11-13)
+Status: 29 tests pass against a fake Google server AND every operation was run live on the real account
+(see "Live verification" below).
+Google Cloud (account omanfourthmail@gmail.com): project "Jarvis" (mystical-height-514515-v6); Gmail API,
+Google Sheets API, Google Drive API enabled; consent screen External / Testing; data policy accepted and
+test user added by the user; Web OAuth client "Jarvis local" with redirect URI
+http://localhost:5001/api/integrations/google/callback created by Claude; client id / secret / token key
+put in .env by the user (Claude never handled the secret).
+No new package: OAuth and APIs are called over plain HTTPS (no googleapis / google-auth-library).
+
+Connection (services/google/connection.ts, crypto.ts, routes/integrations.ts):
+- OAuth 2.0 authorization code + PKCE (S256), one-time state (10 min) tied to the owner, offline access.
+- Scopes (least needed): openid, email, gmail.readonly, gmail.compose (drafts + send), spreadsheets,
+  drive.metadata.readonly (list spreadsheet names only). Sign-in refused if any box was unticked or Google
+  gives no refresh token.
+- Tokens encrypted with AES-256-GCM (JARVIS_TOKEN_KEY, 32 bytes) in jarvis_oauth_connections; never
+  returned by the API, logged, or put in errors. Automatic refresh; "invalid_grant" (expired/revoked,
+  incl. Google's 7-day limit in testing mode) -> status reconnect_required, tokens wiped.
+- Disconnect revokes at Google and deletes the row. One connection per owner; owners are separated.
+- Routes: GET /api/integrations, GET /api/integrations/google, GET /api/integrations/google/connect
+  (login required), POST /api/integrations/google/disconnect, GET /api/integrations/operations,
+  GET /api/tools; public GET /api/integrations/google/callback (protected by state + PKCE; plain HTML
+  result page; sends a Telegram notification when connected).
+Request layer (services/google/api.ts): 20 s timeout, one retry with a fresh token after 401 (request
+was rejected, so safe), reads retried on 429/5xx with backoff, writes NEVER retried; plain messages for
+API disabled, missing permission, not found, rate limit, unavailable.
+Gmail tools: gmail_search (safe), gmail_read (safe; HTML stripped, attachments listed, text marked as
+untrusted), gmail_create_draft (approval; reply threading), gmail_send_email (approval, preview says it
+cannot be undone). Recipients validated, subject encoded: no header injection; no Bcc field exists. A send
+is never retried: on an unknown outcome Jarvis searches Sent by the email's unique Message-ID; success is
+verified by the SENT label.
+Sheets tools: sheets_list, sheets_info, sheets_read (<= 2000 cells), sheets_find_rows (text and/or date
+column, e.g. labour cards expiring within N days; dates ISO, dd/mm/yyyy, "20 Dec 2026"; unreadable dates
+counted, never guessed) - all safe; sheets_update_cells (approval, <= 50 cells, shape checked, formulas
+refused, old values kept, read back) and sheets_append_row (approval, duplicate key refused, read back).
+Memory / audit: new table jarvis_operation_log - every Gmail/Sheets operation with status
+(succeeded / failed / verification_failed), verified flag, summary, old/new sheet values, run and
+conversation ids; no email bodies or tokens. A write whose read-back does not match is reported as
+"verification failed", never as success.
+Files: lib/db/src/schema/connections.ts (2 new tables, applied with drizzle-kit push),
+services/google/{connection,crypto,api,gmail,sheets,index}.ts, services/tools/google-tools.ts,
+services/tools/index.ts, routes/integrations.ts, routes/index.ts, google.test.ts (29 tests).
+Tests (fake Google server; NOT live): config and key checks; encryption incl. wrong key and tampering;
+consent URL (PKCE, scopes, no secret); connect stores only ciphertext; reused/forged/expired state;
+no refresh token; unticked permissions; refresh; revoked -> reconnect_required; disconnect + revoke; owner
+separation; search; read (HTML, attachments, prompt-injection text kept as data); 401 refresh retry; 429
+retry; API disabled; 503; header injection; Arabic subject; draft as reply; send verified; failed send
+not retried; dropped connection -> found in Sent, not sent twice; list/info/read; expiry search across
+date formats; strict dates; update with old values; formula/shape/size refusals; failed write not
+retried; append + duplicate refusal; tool permissions; send blocked without approval + exact preview;
+smuggled arguments (bcc, bad id, bad values); no owner / other owner; operation log without secrets;
+expired connection message; browser routes (connect redirect, forged state, cancel, success, status,
+disconnect).
+Live verification (2026-11-13 10:03-10:16 Dubai; real Google, real model nemotron-3.5-super-vl, chat via
+POST /api/chat; each tool run confirmed in jarvis_operation_log, not only from the model's reply):
+- Connect: web app -> Google account chooser -> 2-step verification on the user's phone -> "unverified app"
+  Continue -> all 4 permissions -> callback page "Google connected"; status connected, all scopes granted.
+  First attempt correctly blocked by Google ("Access blocked ... developer-approved testers") until the
+  user added the test user.
+- Gmail search + read: 3 latest emails listed with sender/subject/date; newest read and summarised; no
+  attachments reported correctly (gmail_search, gmail_read succeeded).
+- Draft: approval card "Save Gmail draft" with exact To/Subject/Message -> approved -> draft saved and read
+  back (gmail_create_draft verified).
+- Send: approval card "SEND email ... cannot be undone" -> approved -> sent, SENT label verified -> a new
+  search found it in the mailbox (sent only to the user's own address).
+- Sheets: test spreadsheet "Jarvis Phase 8 Test" (5 employees, created for the check) ->
+  "labour cards expiring within 30 days" -> T1 10 days, T2 25 days, T4 expired 5 days ago, T3 excluded
+  (correct) -> update T2 Visa Status (approval showed Employees!E3) -> "Valid" -> "Renewal in progress",
+  read back verified -> append T5 with unique Employee ID (approval) -> row 6, verified -> append duplicate
+  T2 -> refused after approval, nothing written, logged as failed.
+Finding: the duplicate check runs when the approved action executes, so an approval card is shown for a
+row that will then be refused; safe (nothing is written) but could be checked before asking.
+Test data left in the Google account: draft "Jarvis Phase 8 draft test", sent email "Jarvis Phase 8 send
+test", spreadsheet "Jarvis Phase 8 Test" - delete them when convenient.
+
+### C6. Tools & integrations panel (web app) - VERIFIED IN THE BROWSER (2026-11-12)
+components/integrations-panel.tsx, opened from the sidebar ("Tools & integrations") and the header
+("tools"). Shows Google and Telegram with states Connected / Disconnected / Authentication Required /
+Error / Not set up, Connect / Reconnect / Disconnect Google, recent operations (Completed / Failed /
+Verification Required, verified flag), and all tools grouped "Runs automatically" / "Needs your
+approval". Pending approvals stay in the chat (and Telegram). Checked live at localhost:5000: panel opens,
+/api/integrations, /api/tools and /api/integrations/operations return 200, Google shows "Not set up"
+with its reason, Telegram "Connected".
+
+## E. BUILD AND TESTING (latest run, 2026-11-12)
+- pnpm run typecheck: PASS
+- pnpm --filter @workspace/api-server run test: 214/214 PASS (161 before Phase 8; +11 Telegram
+  notifications, +13 PDF/DOCX, +29 Google; 3 Phase 7 test expectations updated for PDF reading)
+- pnpm --filter @workspace/jarvis-assistant run test: 5/5 PASS
+- pnpm --filter @workspace/api-server run build: PASS; pnpm --filter @workspace/jarvis-assistant run build: PASS (with the panel)
+
+## F. INCOMPLETE INTEGRATIONS
+- C7 Browser automation: NOT IMPLEMENTED. Needs the `playwright` package plus a Chromium download
+  (~150 MB) and a list of websites the user allows; not started without that list. It would stop at any
+  login, CAPTCHA or OTP and never submit forms without approval.
+- Government portals (MOHRE, GDRFA, AMER, ICP, FTA): BLOCKED for direct access - no public APIs; the
+  services sit behind UAE PASS / login / OTP / CAPTCHA, which Jarvis must not bypass. Official partner
+  access would be needed. What works today: Phase 7 records (applications, statuses, rejection reasons),
+  documents (now including PDF/DOCX text), Gmail search for authority emails, Sheets trackers, Telegram
+  reminders - Jarvis labels such information as from records/documents, not live portal status.
+- Known limits: Google testing mode ends access every 7 days (Jarvis shows "Reconnect Google"); no OCR for
+  scanned PDFs; the sheets duplicate check runs after approval (see C3-C5).
+
+## G. PHASE STATUS
+PHASE 8 PARTIALLY COMPLETED.
+Evidence: tool registry, execution, approvals and authorization verified (A, tests); 4 real integrations
+verified live - Telegram notifications, PDF/DOCX reading, Gmail (search, read, draft, send) and Google
+Sheets (list, find/expiry, update, append) - with read-back verification, failure handling and an
+operation log; tools panel verified in the browser; Telegram still works; security tests, 214/214
+regression tests and both builds pass. Not complete: browser automation (not implemented, needs the
+user's site list and package approval) and government portals (blocked for direct access).

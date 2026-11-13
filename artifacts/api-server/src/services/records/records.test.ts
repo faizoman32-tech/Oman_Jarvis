@@ -163,13 +163,14 @@ describe("operational memory", () => {
 });
 
 describe("document memory", () => {
-  it("extracts text only where it can, records failures, and redacts secrets", () => {
-    assert.equal(extractText(Buffer.from("Hello"), "text/plain", "a.txt").status, "extracted");
-    const pdf = extractText(Buffer.from("%PDF-1.7"), "application/pdf", "a.pdf");
-    assert.equal(pdf.status, "unsupported");
+  it("extracts text only where it can, records failures, and redacts secrets", async () => {
+    assert.equal((await extractText(Buffer.from("Hello"), "text/plain", "a.txt")).status, "extracted");
+    // A truncated PDF is reported as unreadable, never as read (full PDF tests: document-extraction.test.ts).
+    const pdf = await extractText(Buffer.from("%PDF-1.7"), "application/pdf", "a.pdf");
+    assert.equal(pdf.status, "failed");
     assert.equal(pdf.text, null);
-    assert.match(pdf.error ?? "", /PDF text extraction is not available/);
-    assert.equal(extractText(Buffer.from([0xff, 0xfe, 0x00]), "text/plain", "bad.txt").status, "failed");
+    assert.equal((await extractText(Buffer.from("x"), "image/png", "a.png")).status, "unsupported");
+    assert.equal((await extractText(Buffer.from([0xff, 0xfe, 0x00]), "text/plain", "bad.txt")).status, "failed");
     assert.equal(redactSecrets("token: abc123 and sk-ant-abcdefghijklmnop"), "token: [REDACTED] and [REDACTED]");
   });
 
@@ -190,7 +191,8 @@ describe("document memory", () => {
     assert.equal(first.document.taskId, task.id);
 
     const pdf = await documents.register({ filename: "licence.pdf", mimeType: "application/pdf", contentBase64: Buffer.from("%PDF-1.7 binary").toString("base64") });
-    assert.equal(pdf.document.extractionStatus, "unsupported");
+    // Phase 8: PDFs are read now; this one is not a real PDF, so it is reported as unreadable.
+    assert.equal(pdf.document.extractionStatus, "failed");
     assert.equal(pdf.document.extractedText, null);
 
     await assert.rejects(documents.register({ filename: "../etc/passwd", mimeType: "text/plain", contentBase64: content }), RecordInputError);

@@ -6,6 +6,8 @@ import { developmentConfirmationTestTool } from "./development-confirmation";
 import { isWebSearchConfigured, webSearchTool } from "./web-search";
 import { fileOpsTool } from "./file-ops";
 import { operationalTools } from "./operational-tools";
+import { isTelegramNotifyConfigured, telegramNotifyTool } from "./telegram-notify";
+import { googleTools, isGoogleConfigured } from "./google-tools";
 
 export const DEVELOPMENT_APPROVAL_TEST_ENABLED =
   process.env.JARVIS_DEVELOPMENT_APPROVAL_TEST === "1";
@@ -23,6 +25,15 @@ export function createToolRegistry(): ToolRegistry {
   }
   registry.register(fileOpsTool);
   for (const tool of operationalTools) registry.register(tool);
+  // Offered only when the Telegram bot is configured.
+  if (isTelegramNotifyConfigured()) {
+    registry.register(telegramNotifyTool);
+  }
+  // Gmail and Sheets tools are offered only when Google is configured; each call
+  // still needs the owner's own connected Google account.
+  if (isGoogleConfigured()) {
+    for (const tool of googleTools) registry.register(tool);
+  }
   if (DEVELOPMENT_APPROVAL_TEST_ENABLED) {
     registry.register(developmentConfirmationTestTool);
   }

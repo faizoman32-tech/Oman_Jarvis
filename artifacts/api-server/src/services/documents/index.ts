@@ -28,10 +28,13 @@ const TEXT_TYPES = new Set([
 ]);
 const TEXT_EXTENSIONS = /\.(txt|md|markdown|csv|json|eml|log)$/i;
 
+export const PDF_TYPE = "application/pdf";
+export const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+/** Longest a PDF or DOCX parse may take before it is reported as failed. */
+export const PARSE_TIMEOUT_MS = 20_000;
+
 const UNSUPPORTED_REASON: Record<string, string> = {
-  "application/pdf": "PDF text extraction is not available in this version. Only the file's details were saved.",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
-    "DOCX text extraction is not available in this version. Only the file's details were saved.",
+  "application/msword": "Old Word .doc files cannot be read. Save it as .docx or PDF and upload again. Only the file's details were saved.",
 };
 
 export { redactSecrets };
@@ -51,8 +54,81 @@ export type DocumentUploadInput = z.infer<typeof documentUploadInput>;
 
 type Extraction = { status: ExtractionStatus; text: string | null; error: string | null };
 
+/** Normalises, redacts secrets and caps extracted text. */
+function finishText(raw: string, emptyReason: string): Extraction {
+  const cleaned = redactSecrets(
+    raw.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").replace(/\n{3,}/g, "\n\n"),
+  ).trim();
+  if (!cleaned) return { status: "failed", text: null, error: emptyReason };
+  return {
+    status: "extracted",
+    text: cleaned.slice(0, MAX_EXTRACTED_CHARS),
+    error: cleaned.length > MAX_EXTRACTED_CHARS ? `Only the first ${MAX_EXTRACTED_CHARS} characters were kept.` : null,
+  };
+}
+
+export function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("parse timeout")), ms);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
+export function isPdfFile(mimeType: string, filename: string): boolean {
+  return mimeType === PDF_TYPE || /\.pdf$/i.test(filename);
+}
+
+export function isDocxFile(mimeType: string, filename: string): boolean {
+  return mimeType === DOCX_TYPE || /\.docx$/i.test(filename);
+}
+
+async function extractPdf(content: Buffer, timeoutMs: number): Promise<Extraction> {
+  // Check the bytes, not just the name or type the uploader claimed.
+  if (content.subarray(0, 5).toString("latin1") !== "%PDF-") {
+    return { status: "failed", text: null, error: "The file is not a valid PDF, so it could not be read." };
+  }
+  try {
+    const { extractText: extractPdfText } = await import("unpdf");
+    const { text, totalPages } = await withTimeout(extractPdfText(new Uint8Array(content), { mergePages: true }), timeoutMs);
+    const result = finishText(
+      text,
+      `No text was found in this ${totalPages}-page PDF. It is probably a scanned image; OCR is not available, so its content was not read.`,
+    );
+    return result;
+  } catch (error) {
+    const name = error instanceof Error ? error.name : "";
+    if (name === "PasswordException") {
+      return { status: "failed", text: null, error: "The PDF is password-protected, so it could not be read." };
+    }
+    if (error instanceof Error && error.message === "parse timeout") {
+      return { status: "failed", text: null, error: "Reading the PDF took too long, so it was stopped." };
+    }
+    return { status: "failed", text: null, error: "The PDF is damaged or uses an unsupported format, so it could not be read." };
+  }
+}
+
+async function extractDocx(content: Buffer, timeoutMs: number): Promise<Extraction> {
+  // A DOCX file is a ZIP archive ("PK" signature).
+  if (content.length < 4 || content[0] !== 0x50 || content[1] !== 0x4b) {
+    return { status: "failed", text: null, error: "The file is not a valid DOCX document, so it could not be read." };
+  }
+  try {
+    const { default: mammoth } = await import("mammoth");
+    const { value } = await withTimeout(mammoth.extractRawText({ buffer: content }), timeoutMs);
+    return finishText(value, "The DOCX document contains no readable text.");
+  } catch (error) {
+    if (error instanceof Error && error.message === "parse timeout") {
+      return { status: "failed", text: null, error: "Reading the DOCX document took too long, so it was stopped." };
+    }
+    return { status: "failed", text: null, error: "The DOCX document is damaged or not a Word document, so it could not be read." };
+  }
+}
+
 /** Extracts text only where it can be done faithfully; otherwise says why not. */
-export function extractText(content: Buffer, mimeType: string, filename: string): Extraction {
+export async function extractText(content: Buffer, mimeType: string, filename: string, timeoutMs = PARSE_TIMEOUT_MS): Promise<Extraction> {
+  if (isPdfFile(mimeType, filename)) return extractPdf(content, timeoutMs);
+  if (isDocxFile(mimeType, filename)) return extractDocx(content, timeoutMs);
   const isText = TEXT_TYPES.has(mimeType) || mimeType.startsWith("text/") || TEXT_EXTENSIONS.test(filename);
   if (!isText) {
     return {
@@ -68,15 +144,7 @@ export function extractText(content: Buffer, mimeType: string, filename: string)
   } catch {
     return { status: "failed", text: null, error: "The file is not valid UTF-8 text, so it could not be read." };
   }
-  const cleaned = redactSecrets(
-    text.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ""),
-  ).trim();
-  if (!cleaned) return { status: "failed", text: null, error: "The file contains no readable text." };
-  return {
-    status: "extracted",
-    text: cleaned.slice(0, MAX_EXTRACTED_CHARS),
-    error: cleaned.length > MAX_EXTRACTED_CHARS ? `Only the first ${MAX_EXTRACTED_CHARS} characters were kept.` : null,
-  };
+  return finishText(text, "The file contains no readable text.");
 }
 
 export class DocumentStore {
@@ -106,9 +174,26 @@ export class DocumentStore {
 
     const [existing] = await db.select().from(documentsTable)
       .where(and(eq(documentsTable.ownerKey, this.scope.ownerKey), eq(documentsTable.sha256, sha256)));
-    if (existing) return { document: existing, created: false };
+    if (existing) {
+      // Files saved before PDF/DOCX reading existed are read now, once, when uploaded again.
+      if (existing.extractionStatus === "unsupported" && (isPdfFile(existing.mimeType, existing.filename) || isDocxFile(existing.mimeType, existing.filename))) {
+        const retry = await extractText(content, existing.mimeType, existing.filename);
+        return db.transaction(async (tx) => {
+          const [updated] = await tx.update(documentsTable).set({
+            extractionStatus: retry.status, extractionError: retry.error, extractedText: retry.text, updatedAt: new Date(),
+          }).where(and(eq(documentsTable.id, existing.id), eq(documentsTable.ownerKey, this.scope.ownerKey))).returning();
+          await tx.insert(memoryEventsTable).values({
+            ownerKey: this.scope.ownerKey, entityType: "document", entityId: existing.id, action: "updated",
+            changes: { extractionStatus: { from: existing.extractionStatus, to: retry.status } },
+            source: this.scope.source, conversationId: this.scope.conversationId ?? null, runId: this.scope.runId ?? null,
+          });
+          return { document: updated ?? existing, created: false };
+        });
+      }
+      return { document: existing, created: false };
+    }
 
-    const extraction = extractText(content, input.mimeType, input.filename);
+    const extraction = await extractText(content, input.mimeType, input.filename);
     return db.transaction(async (tx) => {
       const [document] = await tx.insert(documentsTable).values({
         ownerKey: this.scope.ownerKey,

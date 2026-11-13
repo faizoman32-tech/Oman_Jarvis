@@ -13,6 +13,11 @@ export const DEFAULT_MEMORY_OWNER_KEY = "default-user";
  */
 const LOCAL_MEMORY_CLIENT_IDS = new Set(["jarvis-local", "jarvis-dev"]);
 
+/** True for the local owner's own clients (the web app and the dev API key). */
+export function isLocalOwnerClient(clientId: string | undefined): boolean {
+  return Boolean(clientId && LOCAL_MEMORY_CLIENT_IDS.has(clientId));
+}
+
 /** Maps an authenticated client to the owner key its memories are stored under. */
 export function memoryOwnerKeyFor(clientId: string | undefined): string {
   if (!clientId || LOCAL_MEMORY_CLIENT_IDS.has(clientId)) return DEFAULT_MEMORY_OWNER_KEY;

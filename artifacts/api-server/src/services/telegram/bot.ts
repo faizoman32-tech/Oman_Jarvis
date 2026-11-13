@@ -14,7 +14,7 @@ import { createActivityLogger } from "../audit/activity";
 import { ApprovalStateError, type ApprovalService } from "../approvals";
 import { loadConversationHistory } from "../conversations";
 import { MAX_MESSAGE_LENGTH, sanitizeConversationText } from "../conversation/history";
-import { createIntegrationRegistry } from "../integrations";
+import { createIntegrationRegistry, type OwnerNotificationResult } from "../integrations";
 import { createPersistentMemoryStore, memoryOwnerKeyFor } from "../memory";
 import { RecallService } from "../recall";
 import type { RunService, RunTracker } from "../runs";
@@ -162,6 +162,29 @@ export class TelegramBot {
         : error instanceof TelegramApiError ? `Telegram ${during} failed: ${error.description}` : `Telegram ${during} failed.`;
     if (status === 401) this.state.running = false;
     this.options.log.warn({ during, status }, "Telegram bot problem");
+  }
+
+  /**
+   * Sends a notification to every allowed user's private chat. Recipients come
+   * only from TELEGRAM_ALLOWED_USER_IDS, never from the model. Not retried, so a
+   * notification is never sent twice.
+   */
+  async notifyOwners(text: string): Promise<OwnerNotificationResult> {
+    const result: OwnerNotificationResult = { delivered: 0, failed: 0, messageIds: [] };
+    for (const userId of this.options.allowedUserIds) {
+      try {
+        const sent = await this.options.client.sendMessage(userId, text);
+        result.delivered += 1;
+        result.messageIds.push(...sent.map((message) => message.message_id));
+      } catch (error) {
+        result.failed += 1;
+        const status = error instanceof TelegramApiError ? error.status : 0;
+        result.error = error instanceof TelegramApiError ? error.description : "Telegram could not be reached.";
+        this.options.log.warn({ during: "notify", status }, "Telegram notification failed");
+      }
+    }
+    this.options.log.info({ delivered: result.delivered, failed: result.failed }, "Telegram notification sent");
+    return result;
   }
 
   /** One long-poll round. Exposed for tests. */

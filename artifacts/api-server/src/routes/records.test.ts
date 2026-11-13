@@ -151,8 +151,12 @@ describe("records API", () => {
     assert.equal((await api(keyA, "POST", "/documents", { filename: "again.txt", mimeType: "text/plain", contentBase64: text })).status, 200, "the same content is not stored twice");
 
     const pdf = await api(keyA, "POST", "/documents", { filename: "licence.pdf", mimeType: "application/pdf", contentBase64: Buffer.from("%PDF-1.7 ...").toString("base64") });
-    assert.equal((pdf.body!.record as { status: string }).status, "unsupported");
-    assert.match(JSON.stringify(pdf.body), /PDF text extraction is not available/);
+    // Phase 8 reads PDFs; this one is not a real PDF, so it is stored as unreadable, never as read.
+    assert.equal((pdf.body!.record as { status: string }).status, "failed");
+    assert.match(JSON.stringify(pdf.body), /PDF is damaged/);
+    const image = await api(keyA, "POST", "/documents", { filename: "scan.png", mimeType: "image/png", contentBase64: Buffer.from("\x89PNG fake").toString("base64") });
+    assert.equal((image.body!.record as { status: string }).status, "unsupported");
+    assert.match(JSON.stringify(image.body), /Text extraction is not available for image\/png files/);
 
     const large = Buffer.alloc(5 * 1024 * 1024 + 1, 65).toString("base64");
     assert.equal((await api(keyA, "POST", "/documents", { filename: "big.txt", mimeType: "text/plain", contentBase64: large })).status, 400);

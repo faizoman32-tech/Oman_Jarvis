@@ -11,6 +11,8 @@ import type { ProviderCompletion } from "../ai/types";
 import { memoryOwnerKeyFor } from "../memory";
 import { RunService } from "../runs";
 import { ToolRegistry } from "../tools";
+import { setOwnerNotifier } from "../integrations";
+import { resetTelegramNotifyLimit, telegramNotifyTool } from "../tools/telegram-notify";
 import { TelegramBot, telegramConfigFromEnv } from "./bot";
 import { TelegramApiError, TelegramClient, TELEGRAM_MESSAGE_LIMIT, splitMessage, type InlineKeyboard, type TelegramUpdate } from "./client";
 
@@ -454,6 +456,43 @@ describe("Telegram bot", () => {
     assert(bot.status().running);
     await bot.stop();
     assert.equal(bot.status().running, false);
+  });
+
+  it("sends owner notifications only to allowed users and reports failures", async () => {
+    const bot = makeBot(reply("unused"));
+    const delivered = await bot.notifyOwners("Jarvis notification:\nDone.");
+    assert.deepEqual(delivered, { delivered: 1, failed: 0, messageIds: [delivered.messageIds[0]!] });
+    const call = fake.of("sendMessage").at(-1)!;
+    assert.equal(call.body.chat_id, OWNER, "the only recipient is the allowed user");
+    assert.equal(call.body.text, "Jarvis notification:\nDone.");
+
+    fake.failures.set("sendMessage", { status: 403, description: "Forbidden: bot was blocked by the user" });
+    const blocked = await bot.notifyOwners("again");
+    assert.deepEqual(blocked, { delivered: 0, failed: 1, messageIds: [], error: "Forbidden: bot was blocked by the user" });
+    assert(!JSON.stringify(blocked).includes(TOKEN));
+  });
+
+  it("does not let a non-owner Telegram session send notifications through the Brain", async () => {
+    const registry = new ToolRegistry();
+    registry.register(telegramNotifyTool);
+    resetTelegramNotifyLimit();
+    let providerCalls = 0;
+    const bot = makeBot(async () => {
+      providerCalls += 1;
+      return { content: null, toolCalls: [{ id: "t1", type: "function", function: { name: "send_telegram_notification", arguments: '{"message":"secret ping"}' } }] };
+    }, { registry });
+    setOwnerNotifier((text) => bot.notifyOwners(text));
+    const request = privateMessage("notify me");
+    try {
+      await bot.handle(request);
+    } finally {
+      setOwnerNotifier(undefined);
+    }
+    // This test bot acts as a separate (non-local) owner: the refusal ends the request (fails closed).
+    assert.equal(providerCalls, 1);
+    assert(!fake.texts().some((text) => text.includes("secret ping")), "no notification was sent");
+    assert.equal(fake.texts().at(-1), "Sorry: Only the owner can send Telegram notifications.");
+    assert.equal((await runFor(request))!.status, "failed");
   });
 
   it("never puts the token in errors, logs or status", async () => {

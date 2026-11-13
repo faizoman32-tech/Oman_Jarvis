@@ -5,10 +5,12 @@ import memoryRouter from "./memory";
 import conversationRouter from "./conversations";
 import runsRouter from "./runs";
 import recordsRouter from "./records";
-import integrationsRouter from "./integrations";
+import integrationsRouter, { googleCallbackRouter } from "./integrations";
 
 const publicRouter: IRouter = Router();
 publicRouter.use(healthRouter);
+// Google redirects the browser here after consent; protected by one-time state + PKCE.
+publicRouter.use(googleCallbackRouter);
 
 const protectedRouter: IRouter = Router();
 protectedRouter.use(assistantRouter);

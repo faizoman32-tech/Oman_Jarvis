@@ -1,7 +1,7 @@
 import type { Logger } from "pino";
 import { createAIProvider } from "../ai/select-provider";
 import { createApprovalService } from "../approvals";
-import { setIntegrationConnected } from "../integrations";
+import { setIntegrationConnected, setOwnerNotifier } from "../integrations";
 import { runService } from "../runs";
 import { createToolRegistry } from "../tools";
 import { TelegramBot, telegramConfigFromEnv, type TelegramStatus } from "./bot";
@@ -49,10 +49,13 @@ export function startTelegramFromEnv(logger: Pick<Logger, "info" | "warn">): voi
     },
   });
   bot.start();
+  const running = bot;
+  setOwnerNotifier((text) => running.notifyOwners(text));
   setIntegrationConnected("telegram", true);
 }
 
 export async function stopTelegram(): Promise<void> {
+  setOwnerNotifier(undefined);
   await bot?.stop();
   setIntegrationConnected("telegram", false);
 }

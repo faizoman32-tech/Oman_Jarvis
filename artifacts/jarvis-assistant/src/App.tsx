@@ -37,7 +37,8 @@ import {
 import { customFetch } from '../../../lib/api-client-react/src/custom-fetch';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { RecordsSection, type RecordSection } from '@/components/memory-records';
-import { Archive, ArchiveRestore } from 'lucide-react';
+import { IntegrationsPanel } from '@/components/integrations-panel';
+import { Archive, ArchiveRestore, Plug } from 'lucide-react';
 import {
   describeStep,
   streamAgentChat,
@@ -902,6 +903,7 @@ function Home() {
   const [assistantStatus, setAssistantStatus] = useState<AssistantStatus>('online');
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [integrationsOpen, setIntegrationsOpen] = useState(false);
   const [approvalBusy, setApprovalBusy] = useState(false);
   const lastMessageRef = useRef('');
   const activeConversationIdRef = useRef<string | undefined>(undefined);
@@ -1530,6 +1532,15 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
               <Brain size={14} className="text-[hsl(var(--sidebar-primary))]" />
               Memory
             </button>
+            <button
+              type="button"
+              onClick={() => setIntegrationsOpen(true)}
+              className="flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2.5 text-left text-[12px] font-semibold transition-colors hover:bg-[hsl(var(--sidebar-accent))]"
+              data-testid="button-open-integrations"
+            >
+              <Plug size={14} className="text-[hsl(var(--sidebar-primary))]" />
+              Tools &amp; integrations
+            </button>
           </div>
 
           <div className="mt-7 min-h-0 flex-1">
@@ -1639,6 +1650,16 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
               >
                 <Brain size={13} />
                 <span className="hidden sm:inline">memory</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIntegrationsOpen(true)}
+                className="flex items-center gap-1.5 rounded-full border border-[hsl(var(--border))] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.1em] text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
+                aria-label="Open tools and integrations"
+                data-testid="button-open-integrations-header"
+              >
+                <Plug size={13} />
+                <span className="hidden sm:inline">tools</span>
               </button>
               <button
                 type="button"
@@ -1900,6 +1921,7 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
         </main>
       </div>
       {memoryOpen && <MemoryPanel onClose={() => setMemoryOpen(false)} onNotice={setNotice} />}
+      {integrationsOpen && <IntegrationsPanel onClose={() => setIntegrationsOpen(false)} onNotice={setNotice} />}
     </div>
   );
 }
