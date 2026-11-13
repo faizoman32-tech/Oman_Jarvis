@@ -25,7 +25,7 @@ const emptyInputSchema = {
 export const getCurrentTimeTool: AssistantTool<CurrentTimeInput> = {
   name: "get_current_time",
   description:
-    "Get the current date and time for Faiz in the Asia/Dubai timezone. Use this whenever the user asks what time or date it is.",
+    "Get the current date and time for Oman in the Asia/Dubai timezone. Use this whenever the user asks what time or date it is.",
   inputSchema: emptyInputSchema,
   permission: "safe",
   execute: () => {

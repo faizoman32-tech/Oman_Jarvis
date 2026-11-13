@@ -136,7 +136,7 @@ export const welcomeMessage: ChatMessage = {
   id: 'welcome',
   role: 'assistant',
   content:
-    'Good morning, Faiz. I’m online and ready to help you think, plan, create, and get things done. Tell me what needs attention — a decision, a message, a project, or a quick question.',
+    'Hello, Oman. I’m online and ready to help you think, plan, create, and get things done. Tell me what needs attention — a decision, a message, a project, or a quick question.',
   timestamp: now(),
 };
 
@@ -348,7 +348,7 @@ function MessageBubble({
             : 'border-[hsl(var(--primary)/0.5)] bg-[hsl(var(--primary)/0.12)] text-[hsl(var(--primary))] shadow-[0_0_12px_hsl(188_100%_55%_/_0.3)]'
         }`}
       >
-        {isUser ? 'F' : <Sparkles size={14} strokeWidth={2.4} />}
+        {isUser ? 'O' : <Sparkles size={14} strokeWidth={2.4} />}
       </div>
       <div className={`max-w-[86%] ${isUser ? 'items-end' : 'items-start'} flex flex-col`}>
         <div
@@ -1614,10 +1614,10 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
           <div className="mt-auto border-t border-[hsl(var(--sidebar-border))] pt-4">
             <div className="flex items-center gap-3 px-2">
               <div className="grid size-9 place-items-center rounded-full bg-[hsl(var(--accent))] font-serif text-sm font-bold text-[hsl(var(--accent-foreground))]">
-                F
+                O
               </div>
               <div className="min-w-0">
-                <p className="truncate text-[12px] font-semibold">Faiz</p>
+                <p className="truncate text-[12px] font-semibold">Oman</p>
                 <p className="mt-0.5 truncate font-mono text-[9px] uppercase tracking-[0.12em] text-[hsl(var(--sidebar-foreground)/0.45)]">
                   typing centre
                 </p>
@@ -1646,7 +1646,7 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
                 current channel
               </span>
               <span className="size-1 rounded-full bg-[hsl(var(--primary))]" />
-              <span className="text-[12px] font-semibold">Faiz’s workspace</span>
+              <span className="text-[12px] font-semibold">Oman’s workspace</span>
             </div>
             <div className="flex items-center gap-2.5">
               <div className="flex items-center rounded-full border border-[hsl(var(--border))] bg-[hsl(var(--card)/0.68)] p-1">
@@ -1718,7 +1718,7 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
                   <span className="hud-title">Systems online</span>
                   <br />
                   <span className="text-[clamp(1rem,2.6vw,1.35rem)] font-semibold normal-case tracking-[0.04em] text-[hsl(var(--accent))]">
-                    {language === 'ml' ? 'ഫൈസ്, എന്താണ് ചെയ്യേണ്ടത്?' : 'What do you need, Faiz?'}
+                    What do you need, Oman?
                   </span>
                 </h1>
                 <div className="hud-divider mt-4 max-w-[420px]" />
