@@ -103,8 +103,21 @@ export type AgentEvent =
   | { type: "reset" }
   | { type: "step"; step: { id: string; toolName: string; status: AgentStepStatus; errorCode?: string } };
 
+export type ReplyLanguage = "en" | "ml";
+
+/** Extra instruction when the user picked a reply language in the app. */
+export function languageInstruction(language: ReplyLanguage | undefined): string {
+  if (language === "ml") {
+    return " The user selected Malayalam in the app: reply in Malayalam (Malayalam script), keeping names, numbers, codes and technical terms as they are.";
+  }
+  if (language === "en") return " The user selected English in the app: reply in English.";
+  return "";
+}
+
 export type AssistantServiceInput = {
   message: string;
+  /** Reply language chosen in the app; without it Jarvis follows the user's language. */
+  language?: ReplyLanguage;
   history: ConversationHistoryItem[];
   toolRegistry: ToolRegistry;
   memory: PersistentMemoryStore;
@@ -419,9 +432,9 @@ export async function runAssistant(
   }
   const connectedIntegrations = input.integrations.listConnected();
   const systemPrompt =
-    connectedIntegrations.length > 0
+    (connectedIntegrations.length > 0
       ? `${SYSTEM_PROMPT} Connected integrations: ${connectedIntegrations.join(", ")}.`
-      : SYSTEM_PROMPT;
+      : SYSTEM_PROMPT) + languageInstruction(input.language);
   const messages = buildProviderMessages(
     systemPrompt,
     input.history,

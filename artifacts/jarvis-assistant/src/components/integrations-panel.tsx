@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, CircleAlert, CircleDashed, Link2, Plug, RefreshCw, ShieldCheck, Unplug, Wrench, X } from 'lucide-react';
 import { customFetch } from '../../../../lib/api-client-react/src/custom-fetch';
+import { useTwoStepConfirm } from '@/lib/two-step-confirm';
 
 type TelegramStatus =
   | { configured: false; running: false; reason: string }
@@ -63,6 +64,7 @@ export function IntegrationsPanel({ onClose, onNotice }: { onClose: () => void; 
   const [operations, setOperations] = useState<Operation[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { armed, confirm } = useTwoStepConfirm();
 
   const load = useCallback(async () => {
     setError(null);
@@ -89,7 +91,6 @@ export function IntegrationsPanel({ onClose, onNotice }: { onClose: () => void; 
   }, [load]);
 
   const disconnectGoogle = async () => {
-    if (!window.confirm('Disconnect Google? Jarvis will lose access to Gmail and Sheets until you connect again.')) return;
     setBusy(true);
     try {
       const result = await customFetch<{ revokedAtGoogle: boolean }>('/api/integrations/google/disconnect', { method: 'POST' });
@@ -177,11 +178,11 @@ export function IntegrationsPanel({ onClose, onNotice }: { onClose: () => void; 
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void disconnectGoogle()}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-[hsl(var(--border))] px-3.5 py-2 text-[11px] font-bold text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--muted))] disabled:opacity-50"
+                      onClick={() => confirm('google', () => void disconnectGoogle())}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-[11px] font-bold disabled:opacity-50 ${armed === 'google' ? 'border-[hsl(var(--destructive))] bg-[hsl(var(--destructive))] text-white' : 'border-[hsl(var(--border))] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--muted))]'}`}
                       data-testid="button-disconnect-google"
                     >
-                      <Unplug size={13} /> Disconnect
+                      <Unplug size={13} /> {armed === 'google' ? 'Click again to disconnect' : 'Disconnect'}
                     </button>
                   )}
                 </div>

@@ -5,6 +5,7 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { AssistantChatInputLanguage } from './assistantChatInputLanguage';
 import type { AssistantChatMessage } from './assistantChatMessage';
 
 export interface AssistantChatInput {
@@ -18,6 +19,8 @@ export interface AssistantChatInput {
      * @pattern ^[A-Za-z0-9_-]{8,100}$
      */
   clientRequestId?: string;
+  /** Optional reply language chosen in the app (en = English, ml = Malayalam). Without it Jarvis follows the language of the message. */
+  language?: AssistantChatInputLanguage;
   /**
      * @minLength 1
      * @maxLength 4000

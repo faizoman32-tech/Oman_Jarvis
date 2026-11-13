@@ -14,6 +14,7 @@ export * from './approvalStatusResponse';
 export * from './approvalStatusResponseStatus';
 export * from './archiveMemoryInput';
 export * from './assistantChatInput';
+export * from './assistantChatInputLanguage';
 export * from './assistantChatMessage';
 export * from './assistantChatMessageRole';
 export * from './assistantChatResponse';

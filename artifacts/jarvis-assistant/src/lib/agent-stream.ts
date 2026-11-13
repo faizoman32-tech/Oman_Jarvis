@@ -58,6 +58,7 @@ export async function streamAgentChat(
     history: Array<{ role: 'user' | 'assistant'; content: string }>;
     conversationId?: string;
     clientRequestId: string;
+    language?: 'en' | 'ml';
   },
   signal: AbortSignal,
   onEvent: (event: AgentStreamEvent) => void,

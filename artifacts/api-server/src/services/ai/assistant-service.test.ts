@@ -357,3 +357,16 @@ describe("approval continuation", () => {
     assert.deepEqual(notes, ["old"]);
   });
 });
+
+describe("reply language chosen in the app", () => {
+  it("tells the model to answer in Malayalam or English, and adds nothing when no language is chosen", async () => {
+    for (const [language, expected] of [["ml", /reply in Malayalam \(Malayalam script\)/], ["en", /selected English in the app: reply in English/]] as const) {
+      const { provider, calls } = scriptedProvider([{ content: "ok", toolCalls: [] }]);
+      await runAssistant({ ...baseInput(provider, new ToolRegistry()), language });
+      assert.match(String(calls[0]!.messages[0]!.content), expected);
+    }
+    const { provider, calls } = scriptedProvider([{ content: "ok", toolCalls: [] }]);
+    await runAssistant(baseInput(provider, new ToolRegistry()));
+    assert.doesNotMatch(String(calls[0]!.messages[0]!.content), /selected (Malayalam|English) in the app/);
+  });
+});

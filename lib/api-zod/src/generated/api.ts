@@ -34,6 +34,7 @@ export const sendAssistantMessageBodyHistoryMax = 20;
 export const SendAssistantMessageBody = zod.object({
   "conversationId": zod.string().regex(sendAssistantMessageBodyConversationIdRegExp).optional().describe('Optional id of the persisted conversation this message belongs to.'),
   "clientRequestId": zod.string().regex(sendAssistantMessageBodyClientRequestIdRegExp).optional().describe('Optional client-generated id; repeating it never runs the same request twice (streaming endpoint).'),
+  "language": zod.enum(['en', 'ml']).optional().describe('Optional reply language chosen in the app (en = English, ml = Malayalam). Without it Jarvis follows the language of the message.'),
   "message": zod.string().min(1).max(sendAssistantMessageBodyMessageMax),
   "history": zod.array(zod.object({
   "role": zod.enum(['user', 'assistant']),

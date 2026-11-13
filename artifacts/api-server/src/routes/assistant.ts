@@ -40,7 +40,7 @@ export type AssistantRouterOptions = {
 };
 
 type ParsedChat =
-  | { ok: true; message: string; history: ReturnType<typeof sanitizeConversationHistory>; conversationId?: string; clientRequestId?: string }
+  | { ok: true; message: string; history: ReturnType<typeof sanitizeConversationHistory>; conversationId?: string; clientRequestId?: string; language?: "en" | "ml" }
   | { ok: false; error: string };
 
 function parseChatRequest(req: { body: unknown; log: { warn: (meta: object, msg: string) => void } }): ParsedChat {
@@ -65,6 +65,7 @@ function parseChatRequest(req: { body: unknown; log: { warn: (meta: object, msg:
     history: sanitizeConversationHistory(parsed.data.history ?? []),
     ...(parsed.data.conversationId ? { conversationId: parsed.data.conversationId } : {}),
     ...(parsed.data.clientRequestId ? { clientRequestId: parsed.data.clientRequestId } : {}),
+    ...(parsed.data.language ? { language: parsed.data.language } : {}),
   };
 }
 
@@ -304,6 +305,7 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): IRo
 
   try {
     const result = await runAssistant({
+      ...(chat.language ? { language: chat.language } : {}),
       message,
       history,
       provider: createProvider(),
@@ -455,6 +457,7 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): IRo
     try {
       const scope = scopeFor(req, { runId: run.id, ...(chat.conversationId ? { conversationId: chat.conversationId } : {}) });
       const result = await runAssistant({
+        ...(chat.language ? { language: chat.language } : {}),
         scope,
         recall: recallFor(scope),
         message: chat.message,

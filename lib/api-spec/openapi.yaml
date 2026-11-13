@@ -419,6 +419,10 @@ components:
           type: string
           pattern: "^[A-Za-z0-9_-]{8,100}$"
           description: Optional client-generated id; repeating it never runs the same request twice (streaming endpoint).
+        language:
+          type: string
+          enum: [en, ml]
+          description: Optional reply language chosen in the app (en = English, ml = Malayalam). Without it Jarvis follows the language of the message.
         message:
           type: string
           minLength: 1

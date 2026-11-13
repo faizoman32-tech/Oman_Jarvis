@@ -38,6 +38,7 @@ import { customFetch } from '../../../lib/api-client-react/src/custom-fetch';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { RecordsSection, type RecordSection } from '@/components/memory-records';
 import { IntegrationsPanel } from '@/components/integrations-panel';
+import { useTwoStepConfirm } from '@/lib/two-step-confirm';
 import { Archive, ArchiveRestore, Plug } from 'lucide-react';
 import {
   describeStep,
@@ -140,6 +141,7 @@ export const welcomeMessage: ChatMessage = {
 
 const CONVERSATION_STORAGE_KEY = 'jarvis-assistant-conversation-v1';
 const ACTIVE_CONVERSATION_STORAGE_KEY = 'jarvis-assistant-active-conversation-v1';
+const LANGUAGE_STORAGE_KEY = 'jarvis-assistant-language-v1';
 const CONVERSATION_MIGRATION_STORAGE_KEY = 'jarvis-assistant-conversation-migration-v1';
 const MAX_STORED_MESSAGES = 100;
 
@@ -239,11 +241,14 @@ function recognitionErrorMessage(error: string): {
 } {
   switch (error) {
     case 'not-allowed':
-      return { message: 'Microphone permission was denied. Allow microphone access and try again.', isExpected: false };
+      return {
+        message: 'Microphone is blocked. Click the lock icon in the address bar, allow the microphone, and try again. (Inside the Claude app the microphone is always blocked: open http://localhost:5000 in Chrome or Edge.)',
+        isExpected: false,
+      };
     case 'service-not-allowed':
-      return { message: 'Speech recognition service is not available in this browser.', isExpected: false };
+      return { message: 'Voice input is not available in this browser. Open http://localhost:5000 in Chrome or Edge.', isExpected: false };
     case 'audio-capture':
-      return { message: 'No microphone was found or it is unavailable.', isExpected: false };
+      return { message: 'No microphone was found, or another app is using it. Check your microphone in Windows sound settings.', isExpected: false };
     case 'network':
       return { message: 'Speech recognition needs a network connection. Check your connection and try again.', isExpected: false };
     case 'no-speech':
@@ -425,6 +430,7 @@ function MemoryPanel({
   onNotice: (message: string) => void;
 }) {
   const queryClient = useQueryClient();
+  const { armed, confirm: confirmStep } = useTwoStepConfirm();
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('all');
   const [draft, setDraft] = useState<MemoryDraft | null>(null);
@@ -523,40 +529,32 @@ function MemoryPanel({
   };
 
   const removeMemory = (memory: MemoryResponse) => {
-    if (
-      mutationPending ||
-      !window.confirm('Remove this memory? This cannot be undone.')
-    ) {
-      return;
-    }
-
-    deleteMemory.mutate(
-      { id: memory.id },
-      {
-        onSuccess: () => {
-          refreshMemories();
-          onNotice('Memory removed.');
+    if (mutationPending) return;
+    // First click arms the button ("Delete?"), the second click removes.
+    confirmStep(`memory-${memory.id}`, () =>
+      deleteMemory.mutate(
+        { id: memory.id },
+        {
+          onSuccess: () => {
+            refreshMemories();
+            onNotice('Memory removed.');
+          },
         },
-      },
+      ),
     );
   };
 
   const clearAll = () => {
-    if (
-      mutationPending ||
-      memories.length === 0 ||
-      !window.confirm('Clear every saved memory? This cannot be undone.')
-    ) {
-      return;
-    }
-
-    clearMemories.mutate(undefined, {
-      onSuccess: () => {
-        setDraft(null);
-        refreshMemories();
-        onNotice('All memories cleared.');
-      },
-    });
+    if (mutationPending || memories.length === 0) return;
+    confirmStep('clear-all', () =>
+      clearMemories.mutate(undefined, {
+        onSuccess: () => {
+          setDraft(null);
+          refreshMemories();
+          onNotice('All memories cleared.');
+        },
+      }),
+    );
   };
 
   const mutationError =
@@ -677,7 +675,7 @@ function MemoryPanel({
               className="rounded-full px-2.5 py-1.5 text-[10px] font-bold text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--destructive)/0.08)] hover:text-[hsl(var(--destructive))] disabled:cursor-not-allowed disabled:opacity-40"
               data-testid="button-clear-memories"
             >
-              clear all
+              {armed === 'clear-all' ? <span className="text-[hsl(var(--destructive))]">sure? clear all</span> : 'clear all'}
             </button>
             <button
               type="button"
@@ -850,10 +848,10 @@ function MemoryPanel({
                       type="button"
                       onClick={() => removeMemory(memory)}
                       className="rounded-md p-1.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--destructive)/0.1)] hover:text-[hsl(var(--destructive))]"
-                      aria-label="Delete memory"
+                      aria-label={armed === `memory-${memory.id}` ? 'Confirm delete memory' : 'Delete memory'}
                       data-testid={`button-delete-memory-${memory.id}`}
                     >
-                      <Trash2 size={12} />
+                      {armed === `memory-${memory.id}` ? <span className="text-[10px] font-bold text-[hsl(var(--destructive))]">Delete?</span> : <Trash2 size={12} />}
                     </button>
                   </div>
                 </div>
@@ -894,7 +892,20 @@ function MemoryPanel({
 function Home() {
   const [messages, setMessages] = useState<ChatMessage[]>(loadPersistedMessages);
   const [draft, setDraft] = useState('');
-  const [language, setLanguage] = useState<Language>('en');
+  const [language, setLanguage] = useState<Language>(() => {
+    try {
+      return window.localStorage.getItem(LANGUAGE_STORAGE_KEY) === 'ml' ? 'ml' : 'en';
+    } catch {
+      return 'en';
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+    } catch {
+      // The choice still applies for this visit.
+    }
+  }, [language]);
   const [activeConversationId, setActiveConversationId] = useState<string | undefined>(undefined);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [voiceOutput, setVoiceOutput] = useState(true);
@@ -904,6 +915,7 @@ function Home() {
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [integrationsOpen, setIntegrationsOpen] = useState(false);
+  const { armed: chatArmed, confirm: confirmChatDelete } = useTwoStepConfirm();
   const [approvalBusy, setApprovalBusy] = useState(false);
   const lastMessageRef = useRef('');
   const activeConversationIdRef = useRef<string | undefined>(undefined);
@@ -1002,8 +1014,6 @@ function Home() {
   };
 
   const deleteConversation = async (conversationId: string) => {
-    if (!window.confirm('Delete this conversation and all of its messages? This cannot be undone.')) return;
-
     try {
       await customFetch(`${CONVERSATIONS_API}/${conversationId}`, { method: 'DELETE' });
       const remaining = conversations.filter((conversation) => conversation.id !== conversationId);
@@ -1086,7 +1096,7 @@ function Home() {
 
   const startListening = () => {
     if (!recognitionAvailable || !SpeechRecognition) {
-      setNotice('Voice input is not supported here. You can still type to me.');
+      setNotice('Voice input needs Chrome or Edge (Firefox does not support it). You can still type to me.');
       return;
     }
     if (recognitionRef.current || listening) {
@@ -1213,7 +1223,7 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
     } = {};
     try {
       await streamAgentChat(
-        { conversationId, message, history, clientRequestId: crypto.randomUUID() },
+        { conversationId, message, history, clientRequestId: crypto.randomUUID(), language: requestLanguage },
         controller.signal,
         (event) => {
           switch (event.event) {
@@ -1576,13 +1586,15 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => void deleteConversation(conversation.id)}
+                    onClick={() => confirmChatDelete(conversation.id, () => void deleteConversation(conversation.id))}
                     disabled={working}
-                    className="rounded-md p-1.5 text-[hsl(var(--sidebar-foreground)/0.5)] opacity-0 transition-opacity hover:bg-[hsl(var(--sidebar-accent))] hover:text-[hsl(var(--accent))] focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] group-hover:opacity-100 disabled:opacity-30"
-                    aria-label={`Delete ${conversation.title}`}
+                    className="rounded-md p-1.5 text-[hsl(var(--sidebar-foreground)/0.5)] opacity-70 transition-opacity hover:bg-[hsl(var(--sidebar-accent))] hover:text-[hsl(var(--accent))] hover:opacity-100 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] disabled:opacity-30"
+                    aria-label={chatArmed === conversation.id ? `Confirm delete ${conversation.title}` : `Delete ${conversation.title}`}
                     data-testid={`button-delete-conversation-${conversation.id}`}
                   >
-                    <Trash2 size={13} />
+                    {chatArmed === conversation.id
+                      ? <span className="whitespace-nowrap rounded bg-[hsl(var(--destructive))] px-1.5 py-0.5 text-[10px] font-bold text-white">Delete?</span>
+                      : <Trash2 size={13} />}
                   </button>
                 </div>
               ))}

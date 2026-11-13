@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Archive, ArchiveRestore, Edit3, History, Save, Search, Trash2, Upload, X } from 'lucide-react';
 import { customFetch } from '../../../../lib/api-client-react/src/custom-fetch';
+import { useTwoStepConfirm } from '@/lib/two-step-confirm';
 
 export type RecordSection = 'tasks' | 'companies' | 'employees' | 'applications' | 'documents';
 
@@ -59,6 +60,7 @@ async function fileToBase64(file: File): Promise<string> {
 }
 
 export function RecordsSection({ section, onNotice }: { section: RecordSection; onNotice: (message: string) => void }) {
+  const { armed, confirm } = useTwoStepConfirm();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [includeArchived, setIncludeArchived] = useState(false);
@@ -297,15 +299,13 @@ export function RecordsSection({ section, onNotice }: { section: RecordSection; 
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => {
-                      if (!window.confirm(`Permanently delete "${record.title}"? Its history is kept, but the record cannot be restored. Archive it instead if you may need it.`)) return;
-                      void act(() => customFetch(`/api/records/${section}/${record.id}?confirm=true`, { method: 'DELETE' }), 'Deleted.');
-                    }}
+                    onClick={() => confirm(record.id, () => void act(() => customFetch(`/api/records/${section}/${record.id}?confirm=true`, { method: 'DELETE' }), 'Deleted.'))}
                     className="rounded-md p-1.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--destructive)/0.1)] hover:text-[hsl(var(--destructive))]"
-                    aria-label="Delete"
+                    aria-label={armed === record.id ? `Confirm permanent delete of ${record.title}` : 'Delete'}
+                    title={armed === record.id ? 'Click again to delete permanently (history is kept; archive instead if you may need it)' : 'Delete'}
                     data-testid={`button-delete-${record.id}`}
                   >
-                    <Trash2 size={12} />
+                    {armed === record.id ? <span className="text-[10px] font-bold text-[hsl(var(--destructive))]">Delete?</span> : <Trash2 size={12} />}
                   </button>
                 </div>
               </div>

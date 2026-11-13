@@ -26,6 +26,17 @@ export interface AssistantChatMessage {
   content: string;
 }
 
+/**
+ * Optional reply language chosen in the app (en = English, ml = Malayalam). Without it Jarvis follows the language of the message.
+ */
+export type AssistantChatInputLanguage = typeof AssistantChatInputLanguage[keyof typeof AssistantChatInputLanguage];
+
+
+export const AssistantChatInputLanguage = {
+  en: 'en',
+  ml: 'ml',
+} as const;
+
 export interface AssistantChatInput {
   /**
      * Optional id of the persisted conversation this message belongs to.
@@ -37,6 +48,8 @@ export interface AssistantChatInput {
      * @pattern ^[A-Za-z0-9_-]{8,100}$
      */
   clientRequestId?: string;
+  /** Optional reply language chosen in the app (en = English, ml = Malayalam). Without it Jarvis follows the language of the message. */
+  language?: AssistantChatInputLanguage;
   /**
      * @minLength 1
      * @maxLength 4000
