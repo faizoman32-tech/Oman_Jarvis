@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&family=Orbitron:wght@500;600;700;800&family=Share+Tech+Mono&family=Noto+Sans+Malayalam:wght@400;600&display=swap');
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @plugin "@tailwindcss/typography";
@@ -79,71 +79,44 @@
   --elevate-1: rgba(0, 0, 0, 0.03);
   --elevate-2: rgba(0, 0, 0, 0.08);
 
-  --background: 42 32% 94%;
-
-  --foreground: 218 28% 17%;
-
-  --border: 214 19% 83%;
-
-  --card: 42 35% 97%;
-
-  --card-foreground: 218 28% 17%;
-
-  --card-border: 214 19% 83%;
-
-  --sidebar: 218 27% 16%;
-
-  --sidebar-foreground: 42 32% 94%;
-
-  --sidebar-border: 218 21% 25%;
-
-  --sidebar-primary: 183 91% 45%;
-
-  --sidebar-primary-foreground: 218 28% 17%;
-
-  --sidebar-accent: 218 21% 25%;
-
-  --sidebar-accent-foreground: 42 32% 94%;
-
-  --sidebar-ring: 183 91% 45%;
-
-  --popover: 42 35% 97%;
-
-  --popover-foreground: 218 28% 17%;
-
-  --popover-border: 214 19% 83%;
-
-  --primary: 183 91% 45%;
-
-  --primary-foreground: 218 28% 17%;
-
-  --secondary: 218 27% 16%;
-
-  --secondary-foreground: 42 32% 94%;
-
-  --muted: 38 22% 90%;
-
-  --muted-foreground: 215 13% 45%;
-
-  --accent: 9 80% 62%;
-
-  --accent-foreground: 218 28% 17%;
-
-  --destructive: 4 72% 53%;
-
-  --destructive-foreground: 42 32% 94%;
-
-  --input: 214 19% 83%;
-  --ring: 183 91% 45%;
+  --background: 214 64% 5%;
+  --foreground: 190 55% 92%;
+  --border: 194 62% 24%;
+  --card: 210 58% 8%;
+  --card-foreground: 190 55% 92%;
+  --card-border: 194 62% 24%;
+  --sidebar: 214 66% 4%;
+  --sidebar-foreground: 190 55% 90%;
+  --sidebar-border: 194 62% 18%;
+  --sidebar-primary: 188 100% 55%;
+  --sidebar-primary-foreground: 214 64% 5%;
+  --sidebar-accent: 200 62% 12%;
+  --sidebar-accent-foreground: 190 55% 92%;
+  --sidebar-ring: 188 100% 55%;
+  --popover: 210 58% 8%;
+  --popover-foreground: 190 55% 92%;
+  --popover-border: 194 62% 24%;
+  --primary: 188 100% 55%;
+  --primary-foreground: 214 64% 5%;
+  --secondary: 196 72% 15%;
+  --secondary-foreground: 188 80% 92%;
+  --muted: 206 50% 12%;
+  --muted-foreground: 196 26% 66%;
+  --accent: 42 100% 58%;
+  --accent-foreground: 214 64% 5%;
+  --destructive: 354 88% 60%;
+  --destructive-foreground: 0 0% 100%;
+  --input: 194 62% 24%;
+  --ring: 188 100% 55%;
   --chart-1: 183 91% 45%;
   --chart-2: 9 80% 62%;
   --chart-3: 218 27% 16%;
   --chart-4: 37 85% 59%;
   --chart-5: 154 47% 44%;
 
-  --app-font-sans: 'Manrope', sans-serif;
-  --app-font-serif: 'Space Grotesk', sans-serif;
-  --app-font-mono: 'DM Mono', monospace;
+  --app-font-sans: 'Exo 2', 'Noto Sans Malayalam', sans-serif;
+  --app-font-serif: 'Orbitron', 'Exo 2', 'Noto Sans Malayalam', sans-serif;
+  --app-font-mono: 'Share Tech Mono', 'Noto Sans Malayalam', monospace;
   --radius: 0.75rem;
   --shadow-2xs: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0); /*replace with H S L */
   --shadow-xs: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0); /*replace with H S L */
@@ -326,34 +299,156 @@
   scrollbar-color: hsl(var(--border)) transparent;
 }
 
+:root {
+  --hud-cyan: hsl(188 100% 58%);
+  --hud-gold: hsl(42 100% 60%);
+  --hud-alert: hsl(354 88% 62%);
+  color-scheme: dark;
+}
+
 body {
   min-width: 320px;
   background:
-    radial-gradient(circle at 86% 0%, hsl(183 91% 45% / 0.10), transparent 28rem),
-    radial-gradient(circle at 10% 96%, hsl(9 80% 62% / 0.08), transparent 24rem),
+    radial-gradient(ellipse 70rem 40rem at 50% -10%, hsl(188 100% 45% / 0.16), transparent 70%),
+    radial-gradient(ellipse 40rem 30rem at 100% 100%, hsl(42 100% 50% / 0.06), transparent 70%),
+    radial-gradient(ellipse 50rem 35rem at 0% 100%, hsl(200 100% 40% / 0.10), transparent 70%),
     hsl(var(--background));
+}
+
+/* Faint moving scanlines over the whole app (pure decoration). */
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  background: repeating-linear-gradient(to bottom, hsl(188 100% 70% / 0.025) 0 1px, transparent 1px 3px);
+  mix-blend-mode: screen;
 }
 
 button, textarea {
   -webkit-tap-highlight-color: transparent;
 }
 
+::selection {
+  background: hsl(188 100% 55% / 0.35);
+  color: hsl(var(--foreground));
+}
+
 .jarvis-shell {
   background-image:
-    linear-gradient(hsl(var(--foreground) / 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, hsl(var(--foreground) / 0.035) 1px, transparent 1px);
-  background-size: 34px 34px;
+    linear-gradient(hsl(188 100% 60% / 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, hsl(188 100% 60% / 0.045) 1px, transparent 1px);
+  background-size: 40px 40px;
 }
 
 .jarvis-grid-fade {
   mask-image: linear-gradient(to bottom, black, transparent 90%);
 }
 
+/* Holographic glass panel with glowing edge and HUD corner brackets. */
 .jarvis-card {
-  background: hsl(var(--card) / 0.86);
-  border: 1px solid hsl(var(--border) / 0.88);
-  box-shadow: 0 18px 45px hsl(218 28% 17% / 0.07);
-  backdrop-filter: blur(15px);
+  position: relative;
+  background: linear-gradient(160deg, hsl(200 70% 12% / 0.72), hsl(214 64% 6% / 0.82));
+  border: 1px solid hsl(188 100% 55% / 0.28);
+  box-shadow:
+    0 0 0 1px hsl(188 100% 55% / 0.05) inset,
+    0 0 24px hsl(188 100% 55% / 0.10),
+    0 20px 50px hsl(214 80% 2% / 0.6);
+  backdrop-filter: blur(14px);
+}
+
+.jarvis-card::before,
+.jarvis-card::after {
+  content: '';
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  border-color: var(--hud-cyan);
+  opacity: 0.9;
+}
+
+.jarvis-card::before {
+  top: -1px;
+  left: -1px;
+  border-top: 2px solid;
+  border-left: 2px solid;
+  border-top-left-radius: inherit;
+}
+
+.jarvis-card::after {
+  right: -1px;
+  bottom: -1px;
+  border-right: 2px solid;
+  border-bottom: 2px solid;
+  border-bottom-right-radius: inherit;
+}
+
+.hud-glow-text {
+  text-shadow: 0 0 10px hsl(188 100% 55% / 0.55), 0 0 2px hsl(188 100% 70% / 0.8);
+}
+
+.hud-title {
+  letter-spacing: 0.02em;
+  background: linear-gradient(180deg, hsl(188 100% 88%), hsl(188 100% 58%));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 14px hsl(188 100% 55% / 0.35));
+}
+
+.hud-divider {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, hsl(188 100% 55% / 0.6), transparent);
+}
+
+/* Assistant replies: glass with a cyan edge; your messages: gold-tinted. */
+.hud-bubble-assistant {
+  background: linear-gradient(160deg, hsl(200 70% 12% / 0.78), hsl(214 64% 7% / 0.85));
+  border: 1px solid hsl(188 100% 55% / 0.25);
+  box-shadow: 0 0 18px hsl(188 100% 55% / 0.08);
+}
+
+.hud-bubble-user {
+  background: linear-gradient(160deg, hsl(42 70% 22% / 0.55), hsl(30 60% 10% / 0.7));
+  border: 1px solid hsl(42 100% 58% / 0.35);
+  box-shadow: 0 0 18px hsl(42 100% 58% / 0.08);
+  color: hsl(42 60% 92%);
+}
+
+/* HUD core animations. */
+.hud-spin-slow { animation: hud-spin 28s linear infinite; }
+.hud-spin-reverse { animation: hud-spin 18s linear infinite reverse; }
+.hud-spin-fast { animation: hud-spin 6s linear infinite; }
+.hud-core-pulse { animation: hud-pulse 3.2s ease-in-out infinite; transform-origin: 100px 100px; }
+.hud-core { filter: drop-shadow(0 0 12px currentColor); }
+.hud-core--thinking .hud-spin-fast { animation-duration: 1.4s; }
+.hud-core--thinking .hud-spin-reverse { animation-duration: 6s; }
+.hud-core--thinking .hud-core-pulse { animation-duration: 1.2s; }
+.hud-core--listening .hud-core-pulse { animation-duration: 0.9s; }
+.hud-core--speaking .hud-core-pulse { animation-duration: 0.7s; }
+.hud-core--error .hud-spin-fast,
+.hud-core--error .hud-spin-reverse,
+.hud-core--error .hud-spin-slow { animation-play-state: paused; }
+
+@keyframes hud-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes hud-pulse {
+  0%, 100% { opacity: 0.75; transform: scale(0.96); }
+  50% { opacity: 1; transform: scale(1.04); }
+}
+
+.hud-boot {
+  animation: hud-boot 900ms cubic-bezier(.2,.8,.2,1) both;
+}
+
+@keyframes hud-boot {
+  0% { opacity: 0; filter: blur(6px); transform: scale(0.96); }
+  60% { opacity: 1; filter: blur(0); }
+  100% { transform: scale(1); }
 }
 
 .message-in {

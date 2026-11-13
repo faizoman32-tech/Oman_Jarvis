@@ -38,8 +38,9 @@ import { customFetch } from '../../../lib/api-client-react/src/custom-fetch';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { RecordsSection, type RecordSection } from '@/components/memory-records';
 import { IntegrationsPanel } from '@/components/integrations-panel';
+import { HudCore } from '@/components/hud-core';
 import { useTwoStepConfirm } from '@/lib/two-step-confirm';
-import { Archive, ArchiveRestore, Plug } from 'lucide-react';
+import { Archive, ArchiveRestore, Menu, Plug } from 'lucide-react';
 import {
   describeStep,
   streamAgentChat,
@@ -290,17 +291,17 @@ type MemoryDraft = {
 function AppLogo({ compact = false }: { compact?: boolean }) {
   return (
     <div className={compact ? 'flex items-center gap-2' : 'flex items-center gap-3'}>
-      <div className="relative grid size-10 place-items-center rounded-[13px] bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] shadow-[0_8px_22px_hsl(183_91%_45%_/_0.25)]">
-        <div className="absolute inset-[7px] rounded-[8px] border border-[hsl(var(--primary-foreground)/0.32)]" />
-        <span className="font-serif text-lg font-bold tracking-[-0.1em]">J</span>
-        <span className="absolute bottom-[7px] right-[7px] size-1.5 rounded-full bg-[hsl(var(--accent))]" />
+      <div className="relative grid size-10 place-items-center rounded-full border border-[hsl(var(--primary)/0.7)] bg-[hsl(var(--primary)/0.1)] text-[hsl(var(--primary))] shadow-[0_0_18px_hsl(188_100%_55%_/_0.45),inset_0_0_12px_hsl(188_100%_55%_/_0.35)]">
+        <div className="hud-spin-reverse absolute inset-[3px] rounded-full border border-dashed border-[hsl(var(--primary)/0.55)]" />
+        <span className="hud-glow-text font-serif text-[15px] font-bold">J</span>
+        <span className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-[hsl(var(--accent))] shadow-[0_0_8px_hsl(42_100%_58%)]" />
       </div>
       <div>
-        <p className="font-serif text-[19px] font-bold leading-none tracking-[-0.04em]">
-          jarvis
+        <p className={`hud-title font-serif text-[18px] font-bold uppercase leading-none tracking-[0.18em] ${compact ? 'hidden sm:block' : ''}`}>
+          Jarvis
         </p>
         {!compact && (
-          <p className="mt-1 font-mono text-[9px] uppercase tracking-[0.19em] text-[hsl(var(--muted-foreground))]">
+          <p className="mt-1.5 font-mono text-[9px] uppercase tracking-[0.24em] text-[hsl(var(--muted-foreground))]">
             personal operations
           </p>
         )}
@@ -341,10 +342,10 @@ function MessageBubble({
       data-testid={`message-${message.id}`}
     >
       <div
-        className={`mt-1 grid size-8 shrink-0 place-items-center rounded-[11px] text-[11px] font-bold ${
+        className={`mt-1 grid size-8 shrink-0 place-items-center rounded-full border font-serif text-[11px] font-bold ${
           isUser
-            ? 'bg-[hsl(var(--accent)/0.18)] text-[hsl(var(--accent-foreground))]'
-            : 'bg-[hsl(var(--primary)/0.14)] text-[hsl(var(--foreground))]'
+            ? 'border-[hsl(var(--accent)/0.5)] bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))] shadow-[0_0_12px_hsl(42_100%_58%_/_0.25)]'
+            : 'border-[hsl(var(--primary)/0.5)] bg-[hsl(var(--primary)/0.12)] text-[hsl(var(--primary))] shadow-[0_0_12px_hsl(188_100%_55%_/_0.3)]'
         }`}
       >
         {isUser ? 'F' : <Sparkles size={14} strokeWidth={2.4} />}
@@ -353,8 +354,8 @@ function MessageBubble({
         <div
           className={`rounded-[18px] px-4 py-3 text-[14px] leading-[1.65] shadow-sm ${
             isUser
-              ? 'rounded-tr-[5px] bg-[hsl(var(--secondary))] text-[hsl(var(--secondary-foreground))]'
-              : 'rounded-tl-[5px] border border-[hsl(var(--border)/0.82)] bg-[hsl(var(--card)/0.9)] text-[hsl(var(--foreground))]'
+              ? 'hud-bubble-user rounded-tr-[4px]'
+              : 'hud-bubble-assistant rounded-tl-[4px] text-[hsl(var(--foreground))]'
           }`}
         >
           <p className="whitespace-pre-wrap">{message.content}</p>
@@ -915,6 +916,7 @@ function Home() {
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [integrationsOpen, setIntegrationsOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const { armed: chatArmed, confirm: confirmChatDelete } = useTwoStepConfirm();
   const [approvalBusy, setApprovalBusy] = useState(false);
   const lastMessageRef = useRef('');
@@ -1515,13 +1517,16 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
   return (
     <div className="jarvis-shell min-h-[100dvh] text-[hsl(var(--foreground))]">
       <div className="mx-auto flex min-h-[100dvh] max-w-[1500px]">
-        <aside className="hidden w-[248px] shrink-0 flex-col border-r border-[hsl(var(--sidebar-border))] bg-[hsl(var(--sidebar))] px-5 py-6 text-[hsl(var(--sidebar-foreground))] md:flex">
+        {sidebarOpen && (
+          <div className="fixed inset-0 z-40 bg-[hsl(214_80%_2%/0.7)] backdrop-blur-sm md:hidden" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
+        )}
+        <aside className={`${sidebarOpen ? 'fixed inset-y-0 left-0 z-50 flex overflow-y-auto shadow-[0_0_40px_hsl(188_100%_55%_/_0.25)]' : 'hidden'} w-[260px] shrink-0 flex-col border-r border-[hsl(var(--sidebar-border))] bg-[hsl(var(--sidebar))] px-5 py-6 text-[hsl(var(--sidebar-foreground))] md:static md:z-auto md:flex md:w-[248px] md:shadow-none`} data-testid="sidebar">
           <AppLogo />
           <div className="mt-12">
             <p className="px-2 font-mono text-[9px] uppercase tracking-[0.21em] text-[hsl(var(--sidebar-foreground)/0.45)]">
               console
             </p>
-            <div className="mt-3 rounded-[14px] bg-[hsl(var(--sidebar-accent))] px-3 py-3.5">
+            <div className="jarvis-card mt-3 rounded-[14px] px-3 py-3.5">
               <div className="flex items-center gap-2.5">
                 <span className="grid size-7 place-items-center rounded-lg bg-[hsl(var(--sidebar-primary)/0.17)] text-[hsl(var(--sidebar-primary))]">
                   <Sparkles size={14} />
@@ -1535,7 +1540,7 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
             </div>
             <button
               type="button"
-              onClick={() => setMemoryOpen(true)}
+              onClick={() => { setSidebarOpen(false); setMemoryOpen(true); }}
               className="mt-2 flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2.5 text-left text-[12px] font-semibold transition-colors hover:bg-[hsl(var(--sidebar-accent))]"
               data-testid="button-open-memory"
             >
@@ -1544,7 +1549,7 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
             </button>
             <button
               type="button"
-              onClick={() => setIntegrationsOpen(true)}
+              onClick={() => { setSidebarOpen(false); setIntegrationsOpen(true); }}
               className="flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2.5 text-left text-[12px] font-semibold transition-colors hover:bg-[hsl(var(--sidebar-accent))]"
               data-testid="button-open-integrations"
             >
@@ -1560,7 +1565,7 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
               </p>
               <button
                 type="button"
-                onClick={() => void startNewConversation()}
+                onClick={() => { setSidebarOpen(false); void startNewConversation(); }}
                 className="grid size-6 place-items-center rounded-md text-[hsl(var(--sidebar-foreground)/0.6)] transition-colors hover:bg-[hsl(var(--sidebar-accent))] hover:text-[hsl(var(--sidebar-foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
                 aria-label="Start a new chat"
                 data-testid="button-sidebar-new-conversation"
@@ -1573,7 +1578,7 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
                 <div key={conversation.id} className="group flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => void loadConversation(conversation.id)}
+                    onClick={() => { setSidebarOpen(false); void loadConversation(conversation.id); }}
                     disabled={working}
                     className={`min-w-0 flex-1 truncate rounded-lg px-3 py-2 text-left text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] ${
                       activeConversationId === conversation.id
@@ -1624,7 +1629,16 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
 
         <main className="flex min-w-0 flex-1 flex-col">
           <header className="flex items-center justify-between border-b border-[hsl(var(--border)/0.76)] bg-[hsl(var(--background)/0.72)] px-4 py-4 backdrop-blur-xl sm:px-7 lg:px-10">
-            <div className="flex items-center gap-3 md:hidden">
+            <div className="flex items-center gap-2.5 md:hidden">
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                className="grid size-9 place-items-center rounded-full border border-[hsl(var(--primary)/0.4)] text-[hsl(var(--primary))] shadow-[0_0_12px_hsl(188_100%_55%_/_0.2)]"
+                aria-label="Open menu and old chats"
+                data-testid="button-open-sidebar"
+              >
+                <Menu size={16} />
+              </button>
               <AppLogo compact />
             </div>
             <div className="hidden items-center gap-2 md:flex">
@@ -1656,7 +1670,7 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
               <button
                 type="button"
                 onClick={() => setMemoryOpen(true)}
-                className="flex items-center gap-1.5 rounded-full border border-[hsl(var(--border))] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.1em] text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
+                className="hidden items-center gap-1.5 rounded-full border border-[hsl(var(--border))] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.1em] text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] sm:flex"
                 aria-label="Open memory"
                 data-testid="button-open-memory-header"
               >
@@ -1666,7 +1680,7 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
               <button
                 type="button"
                 onClick={() => setIntegrationsOpen(true)}
-                className="flex items-center gap-1.5 rounded-full border border-[hsl(var(--border))] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.1em] text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
+                className="hidden items-center gap-1.5 rounded-full border border-[hsl(var(--border))] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.1em] text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] sm:flex"
                 aria-label="Open tools and integrations"
                 data-testid="button-open-integrations-header"
               >
@@ -1700,22 +1714,20 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
                           : 'online'}
                   </span>
                 </div>
-                <h1 className="font-serif text-[clamp(2rem,7vw,3.5rem)] font-bold leading-[0.98] tracking-[-0.06em]">
-                  What’s on
+                <h1 className="hud-boot font-serif text-[clamp(1.7rem,5.5vw,3rem)] font-bold uppercase leading-[1.05] tracking-[0.06em]">
+                  <span className="hud-title">Systems online</span>
                   <br />
-                  <span className="text-[hsl(var(--primary))]">your plate?</span>
+                  <span className="text-[clamp(1rem,2.6vw,1.35rem)] font-semibold normal-case tracking-[0.04em] text-[hsl(var(--accent))]">
+                    {language === 'ml' ? 'ഫൈസ്, എന്താണ് ചെയ്യേണ്ടത്?' : 'What do you need, Faiz?'}
+                  </span>
                 </h1>
-                <p className="mt-4 max-w-[420px] text-[13px] leading-relaxed text-[hsl(var(--muted-foreground))]">
-                  Clear the queue, one sharp move at a time. I can work in English or Malayalam.
+                <div className="hud-divider mt-4 max-w-[420px]" />
+                <p className="mt-3 max-w-[420px] font-mono text-[11px] uppercase leading-relaxed tracking-[0.12em] text-[hsl(var(--muted-foreground))]">
+                  Memory · Gmail · Sheets · Telegram · Docs
                 </p>
               </div>
-              <div className="hidden shrink-0 flex-col items-end gap-2 sm:flex">
-                <div className="grid size-14 place-items-center rounded-[18px] border border-[hsl(var(--primary)/0.25)] bg-[hsl(var(--primary)/0.08)] text-[hsl(var(--foreground))]">
-                  <Headphones size={20} strokeWidth={1.6} />
-                </div>
-                <span className="font-mono text-[9px] uppercase tracking-[0.13em] text-[hsl(var(--muted-foreground))]">
-                  always on call
-                </span>
+              <div className="hud-boot origin-bottom-right scale-[0.68] pb-6 sm:scale-100">
+                <HudCore state={listening ? 'listening' : assistantStatus} size={156} />
               </div>
             </section>
 

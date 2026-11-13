@@ -19,7 +19,7 @@ type GoogleStatus = {
 type ToolInfo = { name: string; description: string; permission: string; risk: 'read_or_low_risk' | 'needs_approval' | 'blocked' };
 type Operation = { id: string; service: string; tool: string; target: string | null; status: 'succeeded' | 'failed' | 'verification_failed'; verified: boolean; summary: string; createdAt: string };
 
-type State = 'Connected' | 'Disconnected' | 'Authentication Required' | 'Error' | 'Not set up';
+type State = 'Connected' | 'Disconnected' | 'Authentication Required' | 'Error' | 'Not set up' | 'Checking';
 
 const stateStyle: Record<State, string> = {
   Connected: 'text-[hsl(152_55%_32%)] bg-[hsl(152_55%_40%/0.12)]',
@@ -27,6 +27,7 @@ const stateStyle: Record<State, string> = {
   'Authentication Required': 'text-[hsl(35_85%_35%)] bg-[hsl(38_92%_50%/0.15)]',
   Error: 'text-[hsl(var(--destructive))] bg-[hsl(var(--destructive)/0.12)]',
   'Not set up': 'text-[hsl(var(--muted-foreground))] bg-[hsl(var(--muted))]',
+  Checking: 'text-[hsl(var(--muted-foreground))] bg-[hsl(var(--muted))]',
 };
 
 function StateBadge({ state }: { state: State }) {
@@ -39,13 +40,15 @@ function StateBadge({ state }: { state: State }) {
 }
 
 function telegramState(status: TelegramStatus | undefined): State {
-  if (!status || !status.configured) return 'Not set up';
+  if (!status) return 'Checking';
+  if (!status.configured) return 'Not set up';
   if (status.lastError) return 'Error';
   return status.running ? 'Connected' : 'Disconnected';
 }
 
 function googleState(status: GoogleStatus | undefined): State {
-  if (!status || !status.configured) return 'Not set up';
+  if (!status) return 'Checking';
+  if (!status.configured) return 'Not set up';
   if (status.status === 'connected') return 'Connected';
   if (status.status === 'reconnect_required') return 'Authentication Required';
   if (status.status === 'error') return 'Error';
