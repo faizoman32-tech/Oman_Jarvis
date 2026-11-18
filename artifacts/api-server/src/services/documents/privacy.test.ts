@@ -69,6 +69,27 @@ describe("encryption at rest for sensitive documents", () => {
     }
   });
 
+  it("leaves nothing readable in the database when a sensitive document's text is cleared", async () => {
+    const { document } = await store.register({
+      filename: "lab-clear.txt", mimeType: "text/plain",
+      contentBase64: b64(`Laboratory report. Blood test: haemoglobin normal. Clinic follow-up on 2026-12-01. Case ${randomUUID()}`),
+    });
+    // Before clearing, the structured follow-up date exists (readable to the owner, sealed in the database).
+    const before = (await store.get(document.id)).intelligence as { structured: { fields: { next_visit: { value: string } | null } } };
+    assert.equal(before.structured.fields.next_visit?.value, "2026-12-01");
+    await store.clearText(document.id);
+    const raw = await rawRow(document.id);
+    const stored = JSON.stringify(raw);
+    assert.ok(!stored.includes("2026-12-01"), "the follow-up date is not left in clear text");
+    assert.ok(!stored.includes("haemoglobin"), "no sensitive words are left");
+    assert.ok(!stored.includes("sealedFacts"), "no sealed copy is left either");
+    assert.equal(raw.extractedText, null);
+    const after = await store.get(document.id);
+    const intelligence = after.intelligence as { classification: { categoryId: string }; structured: { fields: object } };
+    assert.equal(intelligence.classification.categoryId, "health", "the category is kept");
+    assert.deepEqual(intelligence.structured.fields, {}, "the field values are gone");
+  });
+
   it("reports a document whose sealed text cannot be opened, instead of guessing", async () => {
     const { document } = await store.register({ filename: "lab-corrupt.txt", mimeType: "text/plain", contentBase64: b64(SECRET_LINE) });
     await db.update(documentsTable).set({ extractedText: "enc:v1.bad.bad.bad" }).where(eq(documentsTable.id, document.id));

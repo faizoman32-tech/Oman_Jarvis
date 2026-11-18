@@ -17,9 +17,9 @@ import {
 } from "@workspace/db";
 import { parseInput, RecordInputError, RecordNotFoundError, type RecordScope } from "../records";
 import { containsSecretValue, redactSecrets } from "../security/secrets";
-import { analyzeDocument, type DocumentIntelligence } from "./intelligence";
+import { analyzeDocument, INTELLIGENCE_VERSION, type DocumentIntelligence } from "./intelligence";
 import { decodeDocument, MAX_RETENTION_DAYS, prepareStorage, sealingProblem, seal } from "./storage";
-import { MIN_OCR_CONFIDENCE, OcrTimeoutError, recognizeImageText } from "./ocr";
+import { imageSize, MAX_IMAGE_PIXELS, MIN_OCR_CONFIDENCE, OcrTimeoutError, recognizeImageText } from "./ocr";
 import { readScannedPdf } from "./scanned-pdf";
 import { OfficeReadError, officeKindOf, readOfficeText, type OfficeKind } from "./office";
 
@@ -124,6 +124,14 @@ async function extractImage(content: Buffer, timeoutMs: number): Promise<Extract
   if (!isPng && !isJpeg) {
     return { status: "failed", text: null, error: "The file is not a valid PNG or JPEG image, so it could not be read." };
   }
+  // The header's declared size is checked before decoding: a small file can declare an enormous image.
+  const size = imageSize(content);
+  if (!size || size.width === 0 || size.height === 0) {
+    return { status: "failed", text: null, error: "The image's size could not be read, so it was not processed." };
+  }
+  if (size.width * size.height > MAX_IMAGE_PIXELS) {
+    return { status: "failed", text: null, error: `The image is too large to read safely (${size.width} x ${size.height} pixels). Upload a smaller scan.` };
+  }
   try {
     const { text, confidence, scriptLabel } = await recognizeImageText(content, timeoutMs);
     const cleaned = finishText(text, "OCR found no readable text in this image.");
@@ -166,6 +174,7 @@ async function extractScannedPdf(content: Buffer, pageCount: number): Promise<Ex
   if (!scanned.ok) {
     const reasons: Record<typeof scanned.reason, string> = {
       render: "This PDF has no text layer, and its pages could not be prepared for OCR, so its content was not read.",
+      toolarge: "A page of this PDF is too large to render safely, so its content was not read.",
       unclear: "The scanned pages of this PDF are too unclear to read reliably. Upload sharper scans.",
       empty: `No text was found in this ${pageCount}-page PDF, even after OCR of its pages.`,
       timeout: "Reading the scanned PDF took too long, so it was stopped.",
@@ -365,10 +374,14 @@ export class DocumentStore {
       extractionError: "The extracted text was cleared at the owner's request.",
       extractedText: null,
       aiSummary: null,
+      // Built explicitly, never from the decoded row: spreading it would write a sensitive document's
+      // decrypted facts and field values back to the database in clear text.
       intelligence: {
-        ...(before.intelligence ?? {}),
-        textOrigin: null,
+        version: INTELLIGENCE_VERSION,
+        classification: (before.intelligence as { classification?: unknown } | null)?.classification ?? null,
         facts: { dates: [], deadlines: [], amounts: [] },
+        structured: { fields: {}, missing: [] },
+        textOrigin: null,
       },
       updatedAt: new Date(),
     };

@@ -31,6 +31,29 @@ export const OCR_PDF_TIMEOUT_MS = 300_000;
 /** Below this average word confidence the text is too unreliable to store as read. */
 export const MIN_OCR_CONFIDENCE = 40;
 
+/** Most pixels an image may have (40 megapixels). A small file can declare far more, which would exhaust memory when decoded. */
+export const MAX_IMAGE_PIXELS = 40_000_000;
+
+/** Width and height from the PNG or JPEG header, without decoding the image. Null when the header cannot be read. */
+export function imageSize(content: Buffer): { width: number; height: number } | null {
+  if (content.length > 24 && content.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return { width: content.readUInt32BE(16), height: content.readUInt32BE(20) };
+  }
+  if (content.length > 4 && content[0] === 0xff && content[1] === 0xd8) {
+    let index = 2;
+    while (index + 9 < content.length) {
+      if (content[index] !== 0xff) { index += 1; continue; }
+      const marker = content[index + 1]!;
+      if (marker === 0xff) { index += 1; continue; }
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        return { height: content.readUInt16BE(index + 5), width: content.readUInt16BE(index + 7) };
+      }
+      index += 2 + content.readUInt16BE(index + 2);
+    }
+  }
+  return null;
+}
+
 export type OcrResult = { text: string; confidence: number };
 export type OcrBatch = { results: OcrResult[]; script: string; scriptLabel: string };
 

@@ -5,7 +5,7 @@ import { after, describe, it } from "node:test";
 import { eq } from "drizzle-orm";
 import { db, documentsTable, memoryEventsTable } from "@workspace/db";
 import { DocumentStore, extractText, isImageFile } from "./index";
-import { OcrTimeoutError, recognizeImageText } from "./ocr";
+import { OcrTimeoutError, imageSize, recognizeImageText } from "./ocr";
 
 // Real images made for these tests (rendered text, not mocks). They sit next to the intelligence tests.
 const FIXTURES = new URL("./intelligence/fixtures/", import.meta.url);
@@ -38,6 +38,40 @@ describe("OCR of images", () => {
     const result = await extractText(Buffer.from("this is not an image"), "image/png", "photo.png");
     assert.equal(result.status, "failed");
     assert.match(result.error ?? "", /not a valid PNG or JPEG image/);
+  });
+
+  it("reads an image's size from its header, without decoding it", () => {
+    assert.deepEqual(imageSize(fixture("scan-finance.jpg")), { width: 1400, height: 300 });
+    assert.deepEqual(imageSize(fixture("scan-education.png")), { width: 1400, height: 420 });
+    assert.equal(imageSize(Buffer.from("not an image at all")), null);
+  });
+
+  it("refuses a small PNG that declares an enormous image (a decompression bomb)", async () => {
+    const header = Buffer.alloc(33);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header, 0);
+    header.writeUInt32BE(13, 8);
+    header.write("IHDR", 12, "ascii");
+    header.writeUInt32BE(100_000, 16);
+    header.writeUInt32BE(100_000, 20);
+    const started = Date.now();
+    const result = await extractText(header, "image/png", "bomb.png");
+    assert.equal(result.status, "failed");
+    assert.match(result.error ?? "", /too large to read safely/);
+    assert.ok(Date.now() - started < 5_000, "refused before any decoding or OCR starts");
+  });
+
+  it("refuses a JPEG whose header declares more pixels than allowed", async () => {
+    // SOI, then an SOF0 segment declaring 60,000 x 60,000 pixels.
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0xea, 0x60, 0xea, 0x60, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xd9]);
+    const result = await extractText(jpeg, "image/jpeg", "bomb.jpg");
+    assert.equal(result.status, "failed");
+    assert.match(result.error ?? "", /too large to read safely/);
+  });
+
+  it("refuses an image whose size cannot be read", async () => {
+    const result = await extractText(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]), "image/png", "cut.png");
+    assert.equal(result.status, "failed");
+    assert.match(result.error ?? "", /size could not be read/);
   });
 
   it("stops OCR at the time limit and says so", async () => {
