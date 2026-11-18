@@ -3,6 +3,7 @@ import app from "./app";
 import { logger } from "./lib/logger";
 import { runService } from "./services/runs";
 import { startTelegramFromEnv } from "./services/telegram";
+import { purgeExpiredDocuments } from "./services/documents/storage";
 
 const rawPort = process.env["PORT"];
 
@@ -33,6 +34,17 @@ app.listen(port, (err) => {
       if (count > 0) logger.info({ count }, "Marked interrupted tasks as failed");
     })
     .catch(() => logger.warn("Could not check for interrupted tasks"));
+
+  // Document text is removed when its retention period ends: once at start, then hourly.
+  const purgeDocuments = () => {
+    purgeExpiredDocuments()
+      .then((count) => {
+        if (count > 0) logger.info({ count }, "Removed document text past its retention period");
+      })
+      .catch(() => logger.warn("Could not run the document retention check"));
+  };
+  purgeDocuments();
+  setInterval(purgeDocuments, 60 * 60 * 1000).unref();
 
   // Telegram runs only when TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USER_IDS are set.
   startTelegramFromEnv(logger);

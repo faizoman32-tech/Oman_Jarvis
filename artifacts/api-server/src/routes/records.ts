@@ -23,6 +23,7 @@ import {
   type RecordKind,
 } from "../services/records";
 import { DocumentStore, MAX_DOCUMENT_BYTES } from "../services/documents";
+import { MAX_RETENTION_DAYS } from "../services/documents/storage";
 import { RecallService, recallCategoryValues, type RecallCategory } from "../services/recall";
 
 const KINDS: Record<string, RecordKind | "document"> = {
@@ -110,6 +111,9 @@ async function toViews(ownerKey: string, kind: RecordView["kind"], rows: Array<C
           ...base(kind, r), title: r.filename, status: r.extractionStatus, related: related(r),
           fields: fields([
             ["Type", r.mimeType], ["Size", `${Math.ceil(r.sizeBytes / 1024)} KB`], ["Source", r.source],
+            ["Category", (r.intelligence as { classification?: { label?: string } } | null)?.classification?.label ?? null],
+            ["Sensitivity", (r.intelligence as { classification?: { sensitivity?: string } } | null)?.classification?.sensitivity ?? null],
+            ["Text source", (r.intelligence as { textOrigin?: string } | null)?.textOrigin === "ocr" ? "OCR from an image (check spelling and numbers)" : (r.intelligence as { textOrigin?: string } | null)?.textOrigin === "text" ? "Text in the file" : null],
             ["Extraction problem", r.extractionError],
             ["Extracted text (from the file)", r.extractedText ? `${r.extractedText.slice(0, 600)}${r.extractedText.length > 600 ? "…" : ""}` : null],
             ["AI interpretation (may be wrong)", r.aiSummary],
@@ -235,6 +239,77 @@ export function createRecordsRouter(): IRouter {
         : kind === "application" ? await records.saveApplication(req.body)
         : await records.saveTask(req.body);
       res.status(saved.created ? 201 : 200).json({ record: (await toViews(scope.ownerKey, kind, [saved.record]))[0], created: saved.created, changes: saved.changes });
+    } catch (error) {
+      fail(req, res, error);
+    }
+  });
+
+  /** What a document is connected to: projects, goals, decisions, events, memories and other documents. */
+  router.get("/documents/:id/links", async (req, res): Promise<void> => {
+    const id = idOf(req, res);
+    if (!id) return;
+    const { documents } = stores(req);
+    try {
+      res.json({ links: await documents.links(id) });
+    } catch (error) {
+      fail(req, res, error);
+    }
+  });
+
+  router.post("/documents/:id/links", async (req, res): Promise<void> => {
+    const id = idOf(req, res);
+    if (!id) return;
+    const { documents } = stores(req);
+    try {
+      res.status(201).json({ links: await documents.addLink(id, req.body) });
+    } catch (error) {
+      fail(req, res, error);
+    }
+  });
+
+  router.delete("/documents/:id/links/:linkId", async (req, res): Promise<void> => {
+    const id = idOf(req, res);
+    const linkId = String(req.params.linkId ?? "");
+    if (!id) return;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(linkId)) {
+      res.status(400).json({ error: "That is not a link id." });
+      return;
+    }
+    const { documents } = stores(req);
+    try {
+      res.json({ links: await documents.removeLink(id, linkId) });
+    } catch (error) {
+      fail(req, res, error);
+    }
+  });
+
+  /** The owner sets how long a document's text is kept: a number of days, or null to keep it until removed. */
+  router.post("/documents/:id/retention", async (req, res): Promise<void> => {
+    const id = idOf(req, res);
+    if (!id) return;
+    const { scope, documents } = stores(req);
+    const body = req.body as { retentionDays?: unknown } | undefined;
+    const days = body?.retentionDays;
+    if (days !== null && (typeof days !== "number" || !Number.isInteger(days) || days < 1 || days > MAX_RETENTION_DAYS)) {
+      res.status(400).json({ error: `retentionDays must be a whole number from 1 to ${MAX_RETENTION_DAYS}, or null to keep the text until it is removed.` });
+      return;
+    }
+    try {
+      const document = await documents.setRetention(id, days);
+      res.json((await toViews(scope.ownerKey, "document", [document]))[0]);
+    } catch (error) {
+      fail(req, res, error);
+    }
+  });
+
+  /** The owner stops keeping a document's text. The file's record and its history remain. */
+  router.post("/documents/:id/clear-text", async (req, res): Promise<void> => {
+    const id = idOf(req, res);
+    if (!id) return;
+    const { scope, documents } = stores(req);
+    try {
+      const document = await documents.clearText(id);
+      res.json((await toViews(scope.ownerKey, "document", [document]))[0]);
     } catch (error) {
       fail(req, res, error);
     }

@@ -52,3 +52,6 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+
+# OCR language data downloaded by tesseract.js (large; cached outside the repo by default)
+*.traineddata

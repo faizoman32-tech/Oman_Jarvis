@@ -1,0 +1,104 @@
+import { strict as assert } from "node:assert";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { after, describe, it } from "node:test";
+import { eq } from "drizzle-orm";
+import { db, documentsTable, memoryEventsTable } from "@workspace/db";
+import { DocumentStore, extractText, isImageFile } from "./index";
+import { OcrTimeoutError, recognizeImageText } from "./ocr";
+
+// Real images made for these tests (rendered text, not mocks). They sit next to the intelligence tests.
+const FIXTURES = new URL("./intelligence/fixtures/", import.meta.url);
+const fixture = (name: string) => readFileSync(new URL(name, FIXTURES));
+
+describe("OCR of images", () => {
+  it("reads an English scan, with the dates and words exact", async () => {
+    const result = await extractText(fixture("scan-education.png"), "image/png", "scan-education.png");
+    assert.equal(result.status, "extracted");
+    assert.equal(result.origin, "ocr");
+    assert.ok(result.text?.includes("Chapter 3 assignment is due on 15/03/2026"), `got: ${result.text}`);
+    assert.ok(result.error?.includes("Read by OCR"), "the reader is told the text came from OCR and should be checked");
+  });
+
+  it("reads a JPEG scan (file bytes checked, not only the name)", async () => {
+    const result = await extractText(fixture("scan-finance.jpg"), "image/jpeg", "scan-finance.jpg");
+    assert.equal(result.status, "extracted");
+    assert.ok(result.text?.includes("Total amount due AED 3,200.50"));
+    assert.ok(result.text?.includes("2026-12-05"));
+  });
+
+  it("reports a blank image as having no readable text, never as read", async () => {
+    const result = await extractText(fixture("blank-page.png"), "image/png", "blank-page.png");
+    assert.equal(result.status, "failed");
+    assert.equal(result.text, null);
+    assert.match(result.error ?? "", /found no readable text/);
+  });
+
+  it("refuses bytes that are not a real PNG or JPEG, whatever the name says", async () => {
+    const result = await extractText(Buffer.from("this is not an image"), "image/png", "photo.png");
+    assert.equal(result.status, "failed");
+    assert.match(result.error ?? "", /not a valid PNG or JPEG image/);
+  });
+
+  it("stops OCR at the time limit and says so", async () => {
+    await assert.rejects(recognizeImageText(fixture("scan-education.png"), 1), OcrTimeoutError);
+    const result = await extractText(fixture("scan-education.png"), "image/png", "scan-education.png", 1);
+    assert.equal(result.status, "failed");
+    assert.match(result.error ?? "", /took too long/);
+  });
+
+  it("recognises image files by type or extension", () => {
+    assert.equal(isImageFile("image/png", "x"), true);
+    assert.equal(isImageFile("application/octet-stream", "photo.JPEG"), true);
+    assert.equal(isImageFile("application/pdf", "a.pdf"), false);
+  });
+});
+
+describe("multilingual OCR: one script group per document", () => {
+  // Each sample is a rendered image with known text. The script group is chosen by confidence, never by file name.
+  const samples: Array<{ file: string; script: string; expect: string[] }> = [
+    { file: "scan-education.png", script: "latin", expect: ["Chapter 3 assignment is due on 15/03/2026"] },
+    { file: "scan-french.png", script: "latin", expect: ["Résumé du rapport financier", "échéance le 15/03/2026"] },
+    { file: "scan-arabic.png", script: "arabic", expect: ["شهادة الدراسة"] },
+    { file: "scan-hindi.png", script: "devanagari", expect: ["नमस्ते दुनिया"] },
+    { file: "scan-tamil.png", script: "tamil", expect: ["வகுப்பு"] },
+    { file: "scan-bengali.png", script: "bengali", expect: ["বাংলা পাঠ"] },
+    { file: "scan-malayalam.png", script: "malayalam", expect: ["ജോലി മലയാളം"] },
+  ];
+  for (const sample of samples) {
+    it(`reads ${sample.file} with the ${sample.script} group`, async () => {
+      const result = await recognizeImageText(fixture(sample.file));
+      assert.equal(result.scriptLabel.toLowerCase().split(" ")[0], sample.script);
+      for (const expected of sample.expect) assert.ok(result.text.includes(expected), `expected "${expected}" in: ${result.text}`);
+    });
+  }
+
+  it("keeps English on the Latin group when another group ties", async () => {
+    const result = await recognizeImageText(fixture("scan-education.png"));
+    assert.match(result.scriptLabel, /^Latin/);
+  });
+});
+
+describe("OCR text in the document store (database)", () => {
+  const owner = `ocr-test-${randomUUID()}`;
+  const store = new DocumentStore({ ownerKey: owner, source: "test" });
+
+  after(async () => {
+    await db.delete(documentsTable).where(eq(documentsTable.ownerKey, owner));
+    await db.delete(memoryEventsTable).where(eq(memoryEventsTable.ownerKey, owner));
+  });
+
+  it("stores OCR text with its origin, and the classification and dates from it", async () => {
+    const { document, created } = await store.register({
+      filename: "scan-finance.jpg", mimeType: "image/jpeg", contentBase64: fixture("scan-finance.jpg").toString("base64"),
+    });
+    assert.equal(created, true);
+    assert.equal(document.extractionStatus, "extracted");
+    const intelligence = document.intelligence as {
+      textOrigin: string; classification: { categoryId: string }; facts: { deadlines: Array<{ value: string }> };
+    };
+    assert.equal(intelligence.textOrigin, "ocr");
+    assert.equal(intelligence.classification.categoryId, "finance");
+    assert.ok(intelligence.facts.deadlines.some((fact) => fact.value === "2026-12-05"));
+  });
+});

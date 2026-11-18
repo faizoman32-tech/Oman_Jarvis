@@ -33,6 +33,9 @@ async function buildAll() {
       "better-sqlite3",
       "sqlite3",
       "canvas",
+      // OCR: the native canvas binaries and the tesseract worker load their own files at runtime, so they must not be bundled.
+      "@napi-rs/*",
+      "tesseract.js",
       "bcrypt",
       "argon2",
       "fsevents",

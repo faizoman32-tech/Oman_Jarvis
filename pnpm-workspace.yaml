@@ -151,3 +151,5 @@ overrides:
 
 allowBuilds:
   esbuild: true
+  # tesseract.js only prints a donation message in its install script; nothing needs to run.
+  tesseract.js: false

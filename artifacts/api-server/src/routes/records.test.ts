@@ -155,8 +155,9 @@ describe("records API", () => {
     assert.equal((pdf.body!.record as { status: string }).status, "failed");
     assert.match(JSON.stringify(pdf.body), /PDF is damaged/);
     const image = await api(keyA, "POST", "/documents", { filename: "scan.png", mimeType: "image/png", contentBase64: Buffer.from("\x89PNG fake").toString("base64") });
-    assert.equal((image.body!.record as { status: string }).status, "unsupported");
-    assert.match(JSON.stringify(image.body), /Text extraction is not available for image\/png files/);
+    // PNG and JPEG are read by OCR now. A fake PNG (wrong bytes) is reported as invalid, not as unsupported.
+    assert.equal((image.body!.record as { status: string }).status, "failed");
+    assert.match(JSON.stringify(image.body), /not a valid PNG or JPEG image/);
 
     const large = Buffer.alloc(5 * 1024 * 1024 + 1, 65).toString("base64");
     assert.equal((await api(keyA, "POST", "/documents", { filename: "big.txt", mimeType: "text/plain", contentBase64: large })).status, 400);

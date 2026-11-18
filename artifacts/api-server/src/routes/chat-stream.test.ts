@@ -367,7 +367,8 @@ describe("POST /api/chat/stream", () => {
   });
 
   it("marks runs left running by a previous server as failed", async () => {
-    const service = new RunService(() => new Date(Date.now() + 1000));
+    // The cutoff must be later than the database's clock, which can run ahead of this machine's (measured 1.5 s here).
+    const service = new RunService(() => new Date(Date.now() + 60 * 60_000));
     const { run } = await service.start({ ownerKey: `owner-${randomUUID()}` });
     runIds.push(run.id);
     assert(await service.failInterrupted() >= 1);

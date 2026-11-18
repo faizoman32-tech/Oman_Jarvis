@@ -143,6 +143,10 @@ export const documentsTable = pgTable("jarvis_documents", {
   extractedText: text("extracted_text"),
   /** Optional AI interpretation, always kept apart from the source text. */
   aiSummary: text("ai_summary"),
+  /** Derived from the file by the document intelligence engine: category, sensitivity, key facts with source excerpts. Null for documents saved before Phase 9. */
+  intelligence: jsonb("intelligence").$type<Record<string, unknown>>(),
+  /** When the stored text, facts and summary are removed. Null means kept until the owner removes them. */
+  retainUntil: timestamp("retain_until", { withTimezone: true }),
   companyId: uuid("company_id").references(() => companiesTable.id, { onDelete: "restrict" }),
   employeeId: uuid("employee_id").references(() => employeesTable.id, { onDelete: "restrict" }),
   applicationId: uuid("application_id").references(() => applicationsTable.id, { onDelete: "restrict" }),
@@ -156,6 +160,28 @@ export const documentsTable = pgTable("jarvis_documents", {
     sql`to_tsvector('simple', coalesce(${table.filename}, '') || ' ' || coalesce(${table.extractedText}, ''))`,
   ),
 }));
+
+/**
+ * What a document can be connected to. "conversation", "memory" and "document" point at a stored
+ * record by id; the others name a project, goal, decision or event in the owner's words.
+ */
+export const documentLinkKindValues = ["conversation", "memory", "document", "project", "goal", "decision", "event"] as const;
+export type DocumentLinkKind = (typeof documentLinkKindValues)[number];
+
+export const documentLinksTable = pgTable("jarvis_document_links", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  ownerKey: text("owner_key").notNull(),
+  documentId: uuid("document_id").notNull().references(() => documentsTable.id, { onDelete: "cascade" }),
+  targetKind: text("target_kind").$type<DocumentLinkKind>().notNull(),
+  /** A record id for conversation, memory and document links; a name for the others. */
+  targetId: text("target_id").notNull(),
+  note: text("note"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  unique: uniqueIndex("jarvis_document_links_unique_idx").on(table.ownerKey, table.documentId, table.targetKind, table.targetId),
+  byTarget: index("jarvis_document_links_target_idx").on(table.ownerKey, table.targetKind, table.targetId),
+}));
+export type DocumentLink = typeof documentLinksTable.$inferSelect;
 
 export const memoryEventEntityValues = ["fact", "company", "employee", "application", "task", "document"] as const;
 export type MemoryEventEntity = (typeof memoryEventEntityValues)[number];

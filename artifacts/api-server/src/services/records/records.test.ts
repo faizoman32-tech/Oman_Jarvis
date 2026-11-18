@@ -169,7 +169,8 @@ describe("document memory", () => {
     const pdf = await extractText(Buffer.from("%PDF-1.7"), "application/pdf", "a.pdf");
     assert.equal(pdf.status, "failed");
     assert.equal(pdf.text, null);
-    assert.equal((await extractText(Buffer.from("x"), "image/png", "a.png")).status, "unsupported");
+    // PNG is read by OCR; bytes that are not a real PNG are reported as failed, never as read.
+    assert.equal((await extractText(Buffer.from("x"), "image/png", "a.png")).status, "failed");
     assert.equal((await extractText(Buffer.from([0xff, 0xfe, 0x00]), "text/plain", "bad.txt")).status, "failed");
     assert.equal(redactSecrets("token: abc123 and sk-ant-abcdefghijklmnop"), "token: [REDACTED] and [REDACTED]");
   });

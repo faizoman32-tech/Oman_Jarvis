@@ -6,6 +6,8 @@ import { developmentConfirmationTestTool } from "./development-confirmation";
 import { isWebSearchConfigured, webSearchTool } from "./web-search";
 import { fileOpsTool } from "./file-ops";
 import { operationalTools } from "./operational-tools";
+import { documentTools } from "./document-tools";
+import { documentAiTools } from "./document-ai-tools";
 import { isTelegramNotifyConfigured, telegramNotifyTool } from "./telegram-notify";
 import { googleTools, isGoogleConfigured } from "./google-tools";
 
@@ -25,6 +27,8 @@ export function createToolRegistry(): ToolRegistry {
   }
   registry.register(fileOpsTool);
   for (const tool of operationalTools) registry.register(tool);
+  for (const tool of documentTools) registry.register(tool);
+  for (const tool of documentAiTools) registry.register(tool);
   // Offered only when the Telegram bot is configured.
   if (isTelegramNotifyConfigured()) {
     registry.register(telegramNotifyTool);

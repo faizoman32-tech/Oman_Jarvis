@@ -206,7 +206,11 @@ export class RecallService {
       }
       case "documents": {
         if (status) return [];
-        const text = sql`coalesce(d.filename, '') || ' ' || coalesce(d.extracted_text, '')`;
+        // The category label is searchable too, so "my finance documents" finds them.
+        // Projects, goals, decisions and events a document is linked to are searchable too.
+        const linkNames = sql`coalesce((select string_agg(l.target_kind || ': ' || l.target_id, ', ') from jarvis_document_links l
+          where l.document_id = d.id and l.owner_key = ${owner} and l.target_kind in ('project', 'goal', 'decision', 'event')), '')`;
+        const text = sql`coalesce(d.filename, '') || ' ' || coalesce(d.extracted_text, '') || ' ' || coalesce(d.intelligence->'classification'->>'label', '') || ' ' || ${linkNames}`;
         const { rank, where } = this.match(text, tsq);
         // Short documents are returned whole; long ones as plain-text fragments around the
         // matches (no <b> markup, which the model would otherwise read as part of the text).
@@ -214,20 +218,27 @@ export class RecallService {
           ? sql`case when length(coalesce(d.extracted_text, '')) <= ${WHOLE_DOCUMENT_CHARS} then d.extracted_text
               else ts_headline('simple', d.extracted_text, to_tsquery('simple', ${tsq}), ${HEADLINE_OPTIONS}) end`
           : sql`left(coalesce(d.extracted_text, ''), ${WHOLE_DOCUMENT_CHARS})`;
-        const rows = await this.rows(sql`select d.id, d.filename, d.mime_type, d.extraction_status, d.extraction_error, d.ai_summary,
-            d.company_id, d.employee_id, d.application_id, d.task_id, d.updated_at, d.created_at, ${headline} as headline, ${rank} as rank
+        const rows = await this.rows(sql`select d.id, d.filename, d.mime_type, d.extraction_status, d.extraction_error, d.ai_summary, d.intelligence,
+            d.company_id, d.employee_id, d.application_id, d.task_id, d.updated_at, d.created_at, ${headline} as headline, ${linkNames} as link_names, ${rank} as rank
           from jarvis_documents d where d.owner_key = ${owner} and d.archived_at is null and ${where} and ${this.range(sql`d.updated_at`, from, to)}
           order by rank desc, d.updated_at desc limit ${PER_CATEGORY}`);
-        return rows.map((row) => ({
-          ...this.item("documents", row, `Document: ${row.filename}`,
-            row.extraction_status === "extracted"
+        return rows.map((row) => {
+          const classification = (row.intelligence as { classification?: { label?: string; sensitivity?: string } } | null)?.classification;
+          // Sensitive documents: the title and category are shown, the text is withheld from recall.
+          const sensitive = classification?.sensitivity === "sensitive";
+          const snippet = sensitive
+            ? `Sensitive document (${classification?.label ?? "identity or health"}): its text is not shown here. Use document_overview for its key facts.`
+            : row.extraction_status === "extracted"
               ? `Extracted text: ${clip(row.headline, DOCUMENT_SNIPPET_CHARS)}`
-              : `Text not available (${row.extraction_status}): ${row.extraction_error ?? "no reason recorded"}`,
+              : `Text not available (${row.extraction_status}): ${row.extraction_error ?? "no reason recorded"}`;
+          return { ...this.item("documents", row, `Document: ${row.filename}`, snippet,
             Object.fromEntries(Object.entries({ documentId: row.id, companyId: row.company_id, employeeId: row.employee_id, applicationId: row.application_id, taskId: row.task_id })
-              .filter(([, value]) => value).map(([key, value]) => [key, String(value)]))),
+              .filter(([, value]) => value).map(([key, value]) => [key, String(value)])),
+            typeof row.link_names === "string" && row.link_names ? row.link_names.split(", ") : []),
           status: String(row.extraction_status),
           untrusted: true as const,
-        }));
+          };
+        });
       }
       case "conversations": {
         if (status) return [];

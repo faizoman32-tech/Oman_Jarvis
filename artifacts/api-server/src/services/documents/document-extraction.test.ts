@@ -112,7 +112,8 @@ describe("PDF text extraction", () => {
     const result = await extractText(makePdf([[], []]), PDF_TYPE, "scan.pdf");
     assert.equal(result.status, "failed");
     assert.equal(result.text, null);
-    assert.match(result.error ?? "", /No text was found in this 2-page PDF.*OCR is not available/);
+    // Blank pages are rendered and OCR'd; OCR finds nothing, so the file is reported as not read.
+    assert.match(result.error ?? "", /No text was found in this 2-page PDF, even after OCR/);
   });
 
   it("rejects files that only claim to be PDFs, and damaged PDFs", async () => {
