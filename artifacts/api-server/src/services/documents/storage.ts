@@ -150,8 +150,21 @@ export async function backfillDocumentIntelligence(options: { ownerKey?: string 
     .where(options.ownerKey ? and(eq(documentsTable.ownerKey, options.ownerKey), outdated) : outdated);
   const result: BackfillResult = { analysed: 0, sealed: 0, skipped: 0 };
   for (const row of rows) {
+    const wasSealed = Boolean(
+      row.extractedText?.startsWith(SEALED) || row.aiSummary?.startsWith(SEALED)
+      || (row.intelligence && typeof row.intelligence.sealedFacts === "string"),
+    );
     const plain = decodeDocument(row);
-    const analysis = analyzeDocument({ filename: row.filename, text: plain.extractedText });
+    // A sealed document that cannot be opened (the key changed) is left exactly as it is, never overwritten.
+    if (wasSealed && row.extractedText?.startsWith(SEALED) && plain.extractedText === null) {
+      result.skipped += 1;
+      continue;
+    }
+    const fresh = analyzeDocument({ filename: row.filename, text: plain.extractedText });
+    // Protection never goes down: a document that was sealed stays sealed, even if it now reads as standard.
+    const analysis: DocumentIntelligence = wasSealed && fresh.classification.sensitivity !== "sensitive"
+      ? { ...fresh, classification: { ...fresh.classification, sensitivity: "sensitive" } }
+      : fresh;
     const sensitive = analysis.classification.sensitivity === "sensitive";
     if (sensitive && sealingProblem()) {
       result.skipped += 1;

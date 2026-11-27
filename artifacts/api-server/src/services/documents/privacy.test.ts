@@ -213,3 +213,42 @@ describe("backfill of documents saved before Phase 9", () => {
     assert.ok((await rawRow(old.id)).extractedText?.startsWith("enc:"));
   });
 });
+
+describe("backfill never lowers protection", () => {
+  async function sealedOldDocument(filename: string, text: string) {
+    const content = `${text} Ref ${randomUUID()}`;
+    const [row] = await db.insert(documentsTable).values({
+      ownerKey: owner, filename, mimeType: "text/plain", sizeBytes: content.length,
+      sha256: createHash("sha256").update(content).digest("hex"), source: "upload",
+      extractionStatus: "extracted", extractionError: null, extractedText: seal(content), aiSummary: seal("Private summary."),
+    }).returning();
+    return { row: row!, content };
+  }
+
+  it("keeps a sealed document sealed even when it now reads as a standard document", async () => {
+    // Plain study notes, sealed earlier (for example under an older, stricter classification).
+    const { row, content } = await sealedOldDocument("sealed-notes.txt", "Chapter 4 lesson notes for the course exam.");
+    await backfillDocumentIntelligence({ ownerKey: owner });
+    const raw = await rawRow(row.id);
+    assert.ok(raw.extractedText?.startsWith("enc:"), "the text stays sealed");
+    assert.ok(raw.aiSummary?.startsWith("enc:"), "the summary stays sealed");
+    assert.ok(!JSON.stringify(raw).includes("Chapter 4"), "nothing is rewritten in clear text");
+    const intelligence = (await store.get(row.id)).intelligence as { classification: { categoryId: string; sensitivity: string } };
+    assert.equal(intelligence.classification.categoryId, "education", "the category is still recorded");
+    assert.equal(intelligence.classification.sensitivity, "sensitive", "the stronger protection is kept");
+    assert.equal((await store.get(row.id)).extractedText, content);
+  });
+
+  it("leaves a sealed document it cannot open exactly as it is", async () => {
+    const [row] = await db.insert(documentsTable).values({
+      ownerKey: owner, filename: "unreadable-sealed.txt", mimeType: "text/plain", sizeBytes: 10,
+      sha256: createHash("sha256").update(randomUUID()).digest("hex"), source: "upload",
+      extractionStatus: "extracted", extractionError: null, extractedText: "enc:v1.bad.bad.bad",
+    }).returning();
+    const result = await backfillDocumentIntelligence({ ownerKey: owner });
+    assert.ok(result.skipped >= 1);
+    const raw = await rawRow(row!.id);
+    assert.equal(raw.extractedText, "enc:v1.bad.bad.bad", "the sealed text is not overwritten");
+    assert.equal(raw.intelligence, null);
+  });
+});
