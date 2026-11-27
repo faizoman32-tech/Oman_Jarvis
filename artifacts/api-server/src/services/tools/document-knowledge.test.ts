@@ -9,7 +9,7 @@ import { analyzeDocument, classifyDocument, registerDocumentCategory } from "../
 import { RecallService } from "../recall";
 import { RecordInputError, RecordNotFoundError } from "../records";
 import { documentPassagesTool, saveDocumentSummaryTool, summarizeDocumentLocallyTool } from "./document-ai-tools";
-import { compareDocumentsTool, documentOverviewTool, linkDocumentTool } from "./document-tools";
+import { clearDocumentTextTool, compareDocumentsTool, documentOverviewTool, linkDocumentTool, setDocumentRetentionTool } from "./document-tools";
 import type { ToolExecutionContext } from "./types";
 
 const owner = `doc-knowledge-${randomUUID()}`;
@@ -258,5 +258,42 @@ describe("knowledge links", () => {
     await db.delete(documentsTable).where(eq(documentsTable.id, document.id));
     const left = await db.select().from(documentLinksTable).where(eq(documentLinksTable.documentId, document.id));
     assert.equal(left.length, 0);
+  });
+});
+
+describe("owner controls through the assistant", () => {
+  it("changes how long a document is kept, only with approval", async () => {
+    assert.equal(setDocumentRetentionTool.permission, "confirmation_required");
+    const document = await save("keep-for-a-month.txt", "Lesson notes to keep for a month.");
+    assert.match(setDocumentRetentionTool.approvalPreview!({ documentId: document.id, retentionDays: 30 }).summary, /30 days/);
+    const kept = await setDocumentRetentionTool.execute({ documentId: document.id, retentionDays: 30 }, context) as { keptUntil: string };
+    const days = Math.round((Date.parse(kept.keptUntil) - Date.now()) / 86_400_000);
+    assert.equal(days, 30);
+    const forever = await setDocumentRetentionTool.execute({ documentId: document.id, retentionDays: null }, context) as { keptUntil: string | null };
+    assert.equal(forever.keptUntil, null);
+  });
+
+  it("refuses retention periods outside 1 to 3650 days", () => {
+    for (const retentionDays of [0, 3651, 1.5, "30"]) {
+      assert.throws(() => setDocumentRetentionTool.inputSchema.parse({ documentId: randomUUID(), retentionDays }), RecordInputError);
+    }
+  });
+
+  it("removes a document's text, only with approval, and keeps the record", async () => {
+    assert.equal(clearDocumentTextTool.permission, "confirmation_required");
+    assert.match(clearDocumentTextTool.approvalPreview!({ documentId: randomUUID() }).summary, /cannot be undone/);
+    const document = await save("clear-me.txt", "Study notes that the owner wants removed.");
+    const result = await clearDocumentTextTool.execute({ documentId: document.id }, context) as { textRemoved: boolean };
+    assert.equal(result.textRemoved, true);
+    const after = await store.get(document.id);
+    assert.equal(after.extractedText, null);
+    assert.equal(after.filename, "clear-me.txt");
+  });
+
+  it("will not change or clear another owner's document", async () => {
+    const document = await save("only-mine.txt", "Notes only the owner controls.");
+    await assert.rejects(async () => setDocumentRetentionTool.execute({ documentId: document.id, retentionDays: 1 }, otherContext), /No saved document has that id/);
+    await assert.rejects(async () => clearDocumentTextTool.execute({ documentId: document.id }, otherContext), /No saved document has that id/);
+    assert.equal((await store.get(document.id)).extractedText, "Notes only the owner controls.");
   });
 });

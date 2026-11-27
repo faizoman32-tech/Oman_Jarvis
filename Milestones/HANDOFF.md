@@ -1,11 +1,12 @@
-# JARVIS — Handoff for Phase 9 (2026-11-13)
+# JARVIS — Handoff for Phase 10 (2026-11-27)
 
 ## Project
 - G:\JARVIS\Faiz-Jarvis-Assistant — pnpm monorepo, Windows.
   API: artifacts/api-server (Express 5, port 5001). Web: artifacts/jarvis-assistant (React/Vite, port 5000).
   DB: lib/db (Drizzle, Postgres on Neon). Spec: lib/api-spec (OpenAPI + orval → lib/api-zod, lib/api-client-react).
-- Branch phase-5-security-tools. Latest commits: fc80172 Phase 7 → 1af4432 Phase 8 → c1623f3 UI fixes →
-  f222bed HUD redesign → 94cab07 user is "Oman". Nothing pushed (no remote).
+- Branch phase-5-security-tools holds Phases 5–8 (… 94cab07 user is "Oman" → 52760f4 handoff for Phase 9).
+  Phase 9 is on branch phase-9-document-intelligence (from 52760f4), made in a Claude Code worktree under
+  .claude/worktrees/; not yet merged into phase-5-security-tools. Nothing pushed (no remote).
 - Never commit artifacts/jarvis-sandbox/, py.cmd, pymod.cmd, py_script.py.
 - The user is called **Oman** (never Faiz). English UI text. Jarvis replies in English or Malayalam (app switch).
 
@@ -18,7 +19,7 @@ no next phase without approval; stop after the final report and wait for review.
 ## Run / test
 - API: `pnpm --filter @workspace/api-server run dev` · Web: `pnpm --filter @workspace/jarvis-assistant run dev` → http://localhost:5000
   (.claude/launch.json has jarvis-api / jarvis-web).
-- `pnpm run typecheck` · `pnpm --filter @workspace/api-server run test` (215 passing) ·
+- `pnpm run typecheck` · `pnpm --filter @workspace/api-server run test` (343 passing, ~10 min: OCR) ·
   `pnpm --filter @workspace/jarvis-assistant run test` (5 passing) · builds: `run build` in each artifact.
 - New API test files must be added to the test script in artifacts/api-server/package.json.
 - Spec change: edit lib/api-spec/openapi.yaml → `pnpm --filter @workspace/api-spec run codegen`.
@@ -28,6 +29,11 @@ no next phase without approval; stop after the final report and wait for review.
   POST /api/approvals/:id/approve.
 - Gotchas: shell heredocs halve backslashes (use Write/Edit); Windows .cmd rejects multi-line args;
   the Claude browser pane blocks microphones and window.confirm; delete temp *.tmp.ts files before typecheck.
+- Phase 9 gotchas: test files that store sensitive documents import documents/sealing-test-key.ts first (a
+  throwaway JARVIS_TOKEN_KEY; tests never touch the real key). Do not load artifacts/api-server/.env into the test
+  run: its OPENROUTER_MODEL breaks an assistant test that expects the default. Deleting a record needs
+  `?confirm=true`. OCR language data is cached in the temp folder (JARVIS_OCR_CACHE_DIR to change); never commit
+  *.traineddata. A worktree has no .env: pass the primary checkout's file with --env-file.
 
 ## Architecture in one screen
 - Tool registry (services/tools): strict input parsing → permission ("safe" runs; "confirmation_required" needs
@@ -37,7 +43,13 @@ no next phase without approval; stop after the final report and wait for review.
 - AI provider: OpenRouter free model (OPENROUTER_MODEL=nvidia/nemotron-3.5-super-vl:free in .env; free models are
   sometimes down/rate-limited); Claude if ANTHROPIC_API_KEY is set (not set).
 - Memory (Phase 7): facts, companies, employees, applications, tasks, documents, audit events, recall search.
-- Documents: services/documents — text formats + PDF (unpdf) + DOCX (mammoth); scanned PDFs reported "no text, no OCR".
+- Documents (Phase 9, see Milestones/Phase 9.txt): services/documents reads text/code, PDF, DOCX, RTF, XLSX, PPTX,
+  ODT/ODS, and PNG/JPEG/scanned PDFs by OCR (tesseract.js + @napi-rs/canvas, 7 script groups). intelligence/ holds
+  the domain-independent engine: category registry (cues, sensitivity, field schemas, guidance), classifier, facts
+  with source offsets, structured fields + missing info. storage.ts seals identity/health documents (AES-256-GCM,
+  JARVIS_TOKEN_KEY) and handles retention (hourly purge in src/index.ts). Tools: document_overview, document_text,
+  document_passages, summarize_document_locally, compare_documents; with approval: save_document_summary,
+  link_document, set_document_retention, clear_document_text. Links: jarvis_document_links.
 - Telegram: services/telegram (long polling, allowlisted user, Approve/Reject buttons, send_telegram_notification).
 - Google: services/google (OAuth+PKCE, AES-256-GCM tokens in jarvis_oauth_connections, refresh, revoke) +
   tools gmail_search/read/create_draft/send_email, sheets_list/info/read/find_rows/update_cells/append_row;
@@ -55,6 +67,9 @@ no next phase without approval; stop after the final report and wait for review.
   Gmail, Google Sheets, tools panel. Not done: browser automation (needs Playwright approval + allowed-site list);
   government portals BLOCKED (no public APIs; UAE PASS/OTP/CAPTCHA).
 - Known small issue: sheets duplicate check runs after approval (safe, nothing written).
+- Phase 9: COMPLETED (Milestones/Phase 9.txt) — universal document intelligence, all 17 criteria verified incl.
+  live model run. Limits: no web-app buttons for retention/clear/links (chat + API only); old binary Office
+  formats unread; mixed-script documents read with one script group.
 
 ## Open items for the user
 - Delete test data: Google draft "Jarvis Phase 8 draft test", sent email "Jarvis Phase 8 send test",
@@ -62,6 +77,8 @@ no next phase without approval; stop after the final report and wait for review.
 - Google email "Your Google Account was recovered successfully" (12 Nov) — check if expected.
 - Voice input: use Chrome or Edge at http://localhost:5000 (not the Claude browser pane).
 
-## Next: Phase 9 (Document Intelligence)
-The user will paste the Phase 9 brief. Start by reading Milestones/Phase 8.txt and this file, investigate the
-existing document pipeline (services/documents, recall, records), then plan and implement per the brief.
+- Review and merge phase-9-document-intelligence into phase-5-security-tools.
+
+## Next: Phase 10
+Waiting for Oman's review of Phase 9 and the Phase 10 brief. Do not start Phase 10 without approval.
+Start by reading Milestones/Phase 9.txt and this file.

@@ -305,4 +305,77 @@ export const linkDocumentTool: AssistantTool<Record<string, unknown>> = {
   },
 };
 
-export const documentTools: AssistantTool<Record<string, unknown>>[] = [documentOverviewTool, documentTextTool, compareDocumentsTool, linkDocumentTool];
+const MAX_RETENTION_DAYS = 3650;
+
+/** The owner decides how long a document's text is kept. Needs approval. */
+export const setDocumentRetentionTool: AssistantTool<Record<string, unknown>> = {
+  name: "set_document_retention",
+  description: `Set how long a saved document's text is kept: a number of days (1 to ${MAX_RETENTION_DAYS}), or null to keep it until the owner removes it. When the time ends the text, facts and summary are removed; the file's record stays. Needs the owner's approval.`,
+  inputSchema: {
+    description: "The document and how long to keep its text.",
+    jsonSchema: {
+      type: "object",
+      properties: {
+        documentId: { type: "string", description: "The document id from a recall result." },
+        retentionDays: { type: ["integer", "null"], minimum: 1, maximum: MAX_RETENTION_DAYS, description: "Days to keep the text, or null to keep it until removed." },
+      },
+      required: ["documentId", "retentionDays"],
+      additionalProperties: false,
+    },
+    parse: (input) => {
+      const value = asObject(input);
+      if (typeof value.documentId !== "string" || !UUID.test(value.documentId)) throw new RecordInputError("A documentId is required.");
+      const days = value.retentionDays;
+      if (days !== null && (typeof days !== "number" || !Number.isInteger(days) || days < 1 || days > MAX_RETENTION_DAYS)) {
+        throw new RecordInputError(`retentionDays must be a whole number from 1 to ${MAX_RETENTION_DAYS}, or null.`);
+      }
+      return value;
+    },
+  },
+  permission: "confirmation_required",
+  approvalPreview: (input) => ({
+    title: "Change how long a document is kept",
+    summary: `Document ${String(input.documentId)}\n${input.retentionDays === null ? "Keep its text until you remove it." : `Keep its text for ${String(input.retentionDays)} days, then remove the text, facts and summary.`}`,
+  }),
+  async execute(input, context) {
+    const documents = documentsFor(context);
+    await loadOrFail(documents, String(input.documentId));
+    const saved = await documents.setRetention(String(input.documentId), input.retentionDays === null ? null : Number(input.retentionDays));
+    return { documentId: saved.id, keptUntil: saved.retainUntil?.toISOString() ?? null };
+  },
+};
+
+/** The owner stops keeping a document's text now. Needs approval; the file's record and history stay. */
+export const clearDocumentTextTool: AssistantTool<Record<string, unknown>> = {
+  name: "clear_document_text",
+  description: "Remove a saved document's text, extracted facts and summary now, at the owner's request. The file's record, category and history stay; the text cannot be recovered except by uploading the file again. Needs the owner's approval.",
+  inputSchema: {
+    description: "Which document.",
+    jsonSchema: {
+      type: "object",
+      properties: { documentId: { type: "string", description: "The document id from a recall result." } },
+      required: ["documentId"],
+      additionalProperties: false,
+    },
+    parse: (input) => {
+      const value = asObject(input);
+      if (typeof value.documentId !== "string" || !UUID.test(value.documentId)) throw new RecordInputError("A documentId is required.");
+      return value;
+    },
+  },
+  permission: "confirmation_required",
+  approvalPreview: (input) => ({
+    title: "Remove a document's text",
+    summary: `Document ${String(input.documentId)}\nIts text, extracted facts and summary are removed. The record stays. This cannot be undone except by uploading the file again.`,
+  }),
+  async execute(input, context) {
+    const documents = documentsFor(context);
+    await loadOrFail(documents, String(input.documentId));
+    const cleared = await documents.clearText(String(input.documentId));
+    return { documentId: cleared.id, textRemoved: cleared.extractedText === null };
+  },
+};
+
+export const documentTools: AssistantTool<Record<string, unknown>>[] = [
+  documentOverviewTool, documentTextTool, compareDocumentsTool, linkDocumentTool, setDocumentRetentionTool, clearDocumentTextTool,
+];

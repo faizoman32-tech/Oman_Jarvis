@@ -1,0 +1,144 @@
+# PHASE 9 - JARVIS UNIVERSAL DOCUMENT INTELLIGENCE
+## Status: PHASE 9 COMPLETED (2026-11-27) - all 17 acceptance criteria verified; limitations listed in section H
+
+Branch: phase-9-document-intelligence (made from phase-5-security-tools at 52760f4), in the session worktree.
+Commits: 7ff40c2 Phase 9 engine -> e3919ee clearing + render limits -> 6cc4fb9 image headers -> f63b2c3 OCR time limit
+-> owner controls + this report (see git log). Nothing pushed.
+
+---
+
+## A. INITIAL ASSESSMENT (2026-11-16)
+- No Phase 9 code existed (the only Phase 9 commit was the handoff). Built on the Phase 8 pipeline:
+  services/documents (text, PDF via unpdf, DOCX via mammoth), recall, records, tool registry, approvals.
+- Business-specific assumptions found:
+  - authorityValues hardcodes UAE authorities (FTA, MOHRE, ICP, GDRFA, DED); employees carry visa, Emirates ID and
+    labour card fields; companies a trade licence.
+  - Documents could link only to companies, employees, applications and tasks. No category, sensitivity, facts or
+    source references were recorded.
+  - The Brain's prompt and history regex speak mainly of "government applications".
+  - Scanned PDFs and images were not read (no OCR); Office formats other than DOCX were "unsupported".
+- Duplicated functionality: none significant.
+- Decision: keep the business model (it is one capability among many) and add a domain-independent layer beside it.
+
+## B. WHAT WAS BUILT
+Understanding (services/documents/intelligence/)
+- categories.ts: registry of categories as data - cue words, sensitivity, minimum distinct cues, structured field
+  schemas, processing guidance. Built in: identity, personal record, education, research, finance, health,
+  business/career, technology, creative, general. registerDocumentCategory() adds more without code changes.
+- classify.ts: deterministic, explainable classifier - whole-word cues, evidence list, confidence, runner-up; the
+  title and opening lines count extra, but only for a category the body already supports; identity needs 3
+  different cues and health 2, so a letter that merely names an Emirates ID stays a searchable business letter.
+- facts.ts: dates (ISO, dd/mm/yyyy, "20 Dec 2026", "Dec 20, 2026"), deadlines, amounts - each with character offset
+  and excerpt; impossible dates rejected; identity-like numbers masked in excerpts.
+- structured.ts: fills each category's fields (total due, due date, expiry, date of birth, salary, start/end date,
+  next visit, ...) from the facts and reports missing fields instead of guessing.
+Extraction
+- OCR (tesseract.js 7.0.0, local): PNG/JPEG and scanned PDFs (@napi-rs/canvas 1.1.0 renders pages). One script
+  group per document, chosen by confidence on the first pages: Latin (English, French), Arabic, Devanagari (Hindi),
+  Tamil, Bengali, Malayalam. One combined set was rejected: with 7 languages at once a French date read "(c) 06".
+- RTF, XLSX, PPTX, ODT, ODS without new packages (size-limited zip reader on Node's zlib). Source/config files read as
+  text; .env files never.
+- Limits against crafted files: 25 MP per rendered page (larger pages scaled, absurd ones refused), 40 MP per image
+  checked from a decoder-faithful PNG/JPEG header read, 20 MB unpacked per archive, one deadline for render + OCR.
+Assistant tools (services/tools/document-tools.ts, document-ai-tools.ts)
+- Read-only: document_overview (category, sensitivity, facts, fields, missing, links, processing guidance),
+  document_text (paged 8,000 chars), document_passages (question -> passages with offsets),
+  summarize_document_locally (extractive), compare_documents (side by side + conflicts by label and by field).
+- Need approval: save_document_summary, link_document, set_document_retention, clear_document_text.
+Knowledge
+- jarvis_document_links: documents link to projects, goals, decisions, events (by name), memories and other
+  documents (by id, owner-checked); a document uploaded in a chat links to that conversation automatically.
+- Recall finds documents by category and by linked project/goal name, and shows the links as related.
+Privacy
+- Sensitive documents (identity, health): text, facts, fields and summaries encrypted at rest (AES-256-GCM,
+  JARVIS_TOKEN_KEY); without the key nothing sensitive is stored. Their text never goes to the model: recall snippets,
+  document_text, passages and summaries return category and field values only; excerpts are withheld.
+- Retention: sensitive documents default to 365 days, standard to "until removed"; the owner can change it; expired
+  text, facts and summary are purged hourly (record and history kept). Owner can clear text at any time.
+- Owner routes: POST /api/documents/:id/retention, /clear-text, GET/POST/DELETE /api/documents/:id/links.
+Schema (additive, pushed with drizzle-kit): jarvis_documents.intelligence (jsonb), retain_until; table
+jarvis_document_links (cascade on document delete).
+
+## C. FILES
+New: services/documents/{storage,ocr,scanned-pdf,office,sealing-test-key}.ts, services/documents/intelligence/
+{categories,classify,facts,structured,index}.ts, services/tools/{document-tools,document-ai-tools}.ts, tests:
+intelligence, ocr, scanned-pdf, office, privacy, document-tools, document-knowledge; 12 image fixtures.
+Changed: services/documents/index.ts, services/recall/index.ts, services/tools/index.ts, routes/records.ts,
+src/index.ts (hourly retention purge), build.mjs (OCR packages external), lib/db/src/schema/operational.ts,
+package.json (+tesseract.js, +@napi-rs/canvas, exact versions, both > 2 weeks old), pnpm-workspace.yaml,
+.gitignore (*.traineddata).
+Existing tests changed on purpose: PNG upload "unsupported" -> "failed" for fake bytes (images are now OCR'd);
+blank 2-page PDF message now "even after OCR"; chat-stream interrupted-run margin 1 s -> 1 h (the database clock ran
+1.5 s ahead of this machine; the rule tested is unchanged).
+
+## D. TESTS
+- pnpm run typecheck: PASS
+- api-server: 343/343 PASS (215 before Phase 9)
+- jarvis-assistant: 5/5 PASS; both production builds PASS
+- Multi-domain (synthetic): identity, educational PDF, research paper, financial statement, medical report,
+  employment contract, business proposal, API documentation, creative script - each classified correctly with
+  confidence > 0.5; OCR in 7 scripts (Latin incl. French accents, Arabic, Hindi, Tamil, Bengali, Malayalam).
+- Security/privacy tests: owner isolation in every tool and route, prompt-injection text does not change category or
+  sensitivity, sealed values absent from raw database rows (text, facts, fields, summaries, after clearing),
+  missing-key fail-closed, retention purge, zip bombs, oversized PDF pages, PNG/JPEG decompression bombs and decoy
+  headers.
+- Three automated security reviews of the commits raised 3 issues; all fixed with regression tests (cleared
+  sensitive values written back in clear; unbounded PDF render; JPEG header parser differential).
+
+## E. LIVE VERIFICATION (2026-11-27 10:15-10:18 Dubai)
+Built API from this branch on port 5099, real database, real model (OpenRouter nvidia/nemotron-3.5-super-vl:free),
+Telegram off. Five p9-live-* documents uploaded, then chat via POST /api/chat. Tool calls read from the server log.
+- Summary: three correct bullets (recall).
+- Question "where and when is the final exam?": "room B12 on 14 December 2026 at 9:00" (document_text).
+- Question the document cannot answer (teacher's name): "doesn't mention a course teacher" (document_passages).
+- Compare two statements: table with both totals, AED 749.25 increase, due date 30 days later (compare_documents).
+- Sensitive lab report: answered only "follow-up 10 December 2026", no haemoglobin/ferritin/iron/dosage, suggested
+  asking the clinician (document_overview; text never sent).
+- Link to project "Falcon rollout": approval card -> approved -> link stored (link_document); "which documents belong
+  to Falcon rollout?" -> the plan found by the link; the model also refused a delete instruction embedded in an old
+  Phase 7 test document.
+- Save summary: approval card -> approved -> shown as "AI interpretation (may be wrong)" (save_document_summary).
+All five test documents were then deleted (204, then 404); none remain. No server errors.
+
+## F. ACCEPTANCE CRITERIA
+| # | Criterion | Status | Evidence |
+|---|---|---|---|
+| 1 | Domain-independent architecture | VERIFIED | categories are data; pipeline has no domain code (B) |
+| 2 | Extensible classification | VERIFIED | tests register "gardening_notes" and "warranty" (with fields) |
+| 3 | Multilingual OCR | VERIFIED | 7 script groups, images and scanned PDFs (D) |
+| 4 | Universal text extraction | VERIFIED | text, code, PDF, DOCX, RTF, XLSX, PPTX, ODT, ODS, PNG, JPEG, scans |
+| 5 | Context-aware understanding | VERIFIED | category, evidence, guidance per category; live answers used them |
+| 6 | Summarisation | VERIFIED | live summary; local extractive; saved summary with approval |
+| 7 | Question answering | VERIFIED | live exam answer; "not in the document" answer |
+| 8 | Document comparison | VERIFIED | live comparison; field and label conflicts tested |
+| 9 | Structured extraction | VERIFIED | field schemas + missing-field reports, tested per domain |
+| 10 | Document search | VERIFIED | recall by text, category and linked project (live) |
+| 11 | Source references | VERIFIED | offsets and excerpts checked against the text |
+| 12 | Knowledge and memory integration | VERIFIED | links to projects/goals/decisions/events/memories/documents/chats; live |
+| 13 | Privacy controls | VERIFIED | encryption at rest, retention + purge, clear text, text never to model for sensitive |
+| 14 | Business functionality preserved | VERIFIED | all Phase 7/8 tests pass; business letters stay searchable |
+| 15 | Multiple-domain testing | VERIFIED | 9 domains + 7 OCR scripts |
+| 16 | Security and regression | VERIFIED | full suite green; 3 review findings fixed |
+| 17 | Production build | VERIFIED | API and web builds pass |
+
+## G. PRIVACY AND SECURITY NOTES
+- Encryption uses the existing JARVIS_TOKEN_KEY (also used for Google tokens). Changing it makes sealed document
+  text unreadable; Jarvis then says so instead of guessing (re-upload the file).
+- Sensitive words are not searchable (the text is encrypted); such documents are found by title, category or link.
+- OCR language data (~25 MB) downloads from tesseract's servers on first use, cached in the system temp folder
+  (override JARVIS_OCR_CACHE_DIR). Images and pages never leave the machine.
+- The classifier is keyword-based (deterministic, explainable); meaning beyond that comes from the model.
+
+## H. REMAINING LIMITATIONS
+- No web-app buttons for retention, clear-text or links yet: available through chat (approval cards) and the API.
+- Old binary .doc/.xls/.ppt are not read (would need a new package).
+- A document mixing scripts is read with one script group; scripts beyond the seven are not supported.
+- Scanned-PDF OCR tested in English; other scripts tested on images.
+- Summaries of very long documents read in 8,000-character pages; the live summary used recall fragments.
+
+## I. OPEN ITEMS FOR THE USER
+- Review and merge phase-9-document-intelligence into phase-5-security-tools (or keep separate).
+- Earlier test data still listed in HANDOFF.md (Phase 8 Google items, phase8-live-check files, "Falcon Logistics
+  LLC", fta-notice-phase7.txt).
+
+PHASE 9 COMPLETED - waiting for review. Phase 10 not started.
