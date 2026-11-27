@@ -50,7 +50,7 @@ function errorText(error: unknown): string {
 
 const label = (value: string) => value.replaceAll('_', ' ');
 
-async function fileToBase64(file: File): Promise<string> {
+export async function fileToBase64(file: File): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   let binary = '';
   for (let index = 0; index < bytes.length; index += 0x8000) {

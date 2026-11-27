@@ -36,11 +36,11 @@ import {
 } from 'lucide-react';
 import { customFetch } from '../../../lib/api-client-react/src/custom-fetch';
 import { ErrorBoundary } from '@/components/error-boundary';
-import { RecordsSection, type RecordSection } from '@/components/memory-records';
+import { fileToBase64, RecordsSection, type RecordSection } from '@/components/memory-records';
 import { IntegrationsPanel } from '@/components/integrations-panel';
 import { HudCore } from '@/components/hud-core';
 import { useTwoStepConfirm } from '@/lib/two-step-confirm';
-import { Archive, ArchiveRestore, Menu, Plug } from 'lucide-react';
+import { Archive, ArchiveRestore, FileText, Loader2, Menu, Paperclip, Plug } from 'lucide-react';
 import {
   describeStep,
   streamAgentChat,
@@ -912,6 +912,10 @@ function Home() {
   const [voiceOutput, setVoiceOutput] = useState(true);
   const [listening, setListening] = useState(false);
   const [notice, setNotice] = useState('');
+  // A document attached in the chat box: saved to Memory at once, then named in the next message.
+  const [attachment, setAttachment] = useState<{ filename: string; ok: boolean; note: string } | null>(null);
+  const [attaching, setAttaching] = useState(false);
+  const attachInputRef = useRef<HTMLInputElement>(null);
   const [assistantStatus, setAssistantStatus] = useState<AssistantStatus>('online');
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
@@ -1171,7 +1175,54 @@ function Home() {
     }
   };
 
-const handleSend = async (rawMessage: string, appendUser = true) => {
+/** Uploads a file from the chat box. It is saved like an upload in Memory; the chip shows whether its text was read. */
+  const attachDocument = async (file: File | undefined) => {
+    if (attachInputRef.current) attachInputRef.current.value = '';
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setNotice(language === 'ml' ? 'ഡോക്യുമെന്റുകൾ പരമാവധി 5 MB ആകാം.' : 'Documents can be at most 5 MB.');
+      return;
+    }
+    setAttaching(true);
+    setNotice('');
+    try {
+      const contentBase64 = await fileToBase64(file);
+      const result = await customFetch<{ record: { status: string; fields: Array<{ label: string; value: string }> }; created: boolean }>('/api/documents', {
+        method: 'POST',
+        body: JSON.stringify({ filename: file.name, mimeType: file.type || 'application/octet-stream', contentBase64 }),
+      });
+      const problem = result.record.fields.find((field) => field.label === 'Extraction problem')?.value;
+      const read = result.record.status === 'extracted';
+      const byOcr = read && Boolean(problem?.includes('OCR'));
+      setAttachment({
+        filename: file.name,
+        ok: read,
+        note: read
+          ? (byOcr ? 'Read by OCR' : 'Read') + (result.created ? ' and saved' : ' (already saved)')
+          : (problem ?? 'Saved, but its text could not be read'),
+      });
+    } catch (error) {
+      const message = (error as { data?: { error?: string } } | undefined)?.data?.error;
+      setNotice(message ?? (language === 'ml' ? 'ഡോക്യുമെന്റ് അപ്‌ലോഡ് ചെയ്യാനായില്ല.' : 'The document could not be uploaded. Please try again.'));
+    } finally {
+      setAttaching(false);
+    }
+  };
+
+  /** Sends the draft; with a document attached, the message names it so Jarvis can find and read it. */
+  const sendDraft = () => {
+    if (sendingRef.current || attaching) return;
+    if (!attachment) {
+      void handleSend(draft);
+      return;
+    }
+    const request = draft.trim() || (language === 'ml' ? 'ഇത് വായിച്ച് ചുരുക്കി പറയൂ.' : 'Please read it and summarise it.');
+    const message = `[Attached document: ${attachment.filename}] ${request}`;
+    setAttachment(null);
+    void handleSend(message);
+  };
+
+  const handleSend = async (rawMessage: string, appendUser = true) => {
     const message = rawMessage.trim();
     if (!message || sendingRef.current || loadingConversationRef.current) return;
 
@@ -1857,6 +1908,27 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
               )}
               <div className="jarvis-card relative rounded-[20px] p-2">
                 {listening && <ListeningOrb onStop={stopListening} />}
+                {(attaching || attachment) && (
+                  <div className="mb-2 flex items-center gap-2 rounded-[12px] border border-[hsl(var(--border)/0.7)] bg-[hsl(var(--muted)/0.55)] px-3 py-2 text-[12px]" data-testid="attachment-chip">
+                    {attaching ? <Loader2 size={14} className="shrink-0 animate-spin text-[hsl(var(--primary))]" /> : <FileText size={14} className={`shrink-0 ${attachment?.ok ? 'text-[hsl(var(--primary))]' : 'text-[hsl(var(--accent))]'}`} />}
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium">{attaching ? (language === 'ml' ? 'വായിക്കുന്നു…' : 'Reading the document…') : attachment?.filename}</div>
+                      {!attaching && attachment && <div className="truncate text-[11px] text-[hsl(var(--muted-foreground))]">{attachment.note}</div>}
+                    </div>
+                    {!attaching && attachment && (
+                      <button
+                        type="button"
+                        onClick={() => setAttachment(null)}
+                        className="grid size-6 shrink-0 place-items-center rounded-md text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--primary)/0.14)] hover:text-[hsl(var(--foreground))]"
+                        aria-label="Remove attachment from this message (the document stays saved in Memory)"
+                        title="Remove from this message. The document stays saved in Memory."
+                        data-testid="button-remove-attachment"
+                      >
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
+                )}
                 <div className="flex items-end gap-2">
                   <button
                     type="button"
@@ -1871,6 +1943,24 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
                   >
                     {listening ? <MicOff size={17} /> : <Mic size={17} />}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => attachInputRef.current?.click()}
+                    disabled={attaching || working}
+                    className="mb-0.5 grid size-10 shrink-0 place-items-center rounded-[14px] bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] transition-all hover:bg-[hsl(var(--primary)/0.14)] hover:text-[hsl(var(--foreground))] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
+                    aria-label="Attach a document"
+                    title="Attach a document (PDF, Word, Excel, PowerPoint, text, image or scan - up to 5 MB)"
+                    data-testid="button-attach"
+                  >
+                    <Paperclip size={17} />
+                  </button>
+                  <input
+                    ref={attachInputRef}
+                    type="file"
+                    className="hidden"
+                    onChange={(event) => void attachDocument(event.target.files?.[0])}
+                    data-testid="input-attach"
+                  />
                   <textarea
                     ref={composerRef}
                     value={draft}
@@ -1878,10 +1968,12 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' && !event.shiftKey) {
                         event.preventDefault();
-                        handleSend(draft);
+                        sendDraft();
                       }
                     }}
-                    placeholder={language === 'ml' ? 'Jarvis-നോട് ചോദിക്കൂ...' : 'Ask Jarvis anything...'}
+                    placeholder={attachment
+                      ? (language === 'ml' ? 'ഈ ഡോക്യുമെന്റിനെക്കുറിച്ച് ചോദിക്കൂ...' : 'Ask about this document, or just send...')
+                      : (language === 'ml' ? 'Jarvis-നോട് ചോദിക്കൂ...' : 'Ask Jarvis anything...')}
                     rows={1}
                     className="max-h-28 min-h-10 flex-1 resize-none bg-transparent px-1.5 py-2.5 text-[13px] leading-relaxed outline-none placeholder:text-[hsl(var(--muted-foreground)/0.68)]"
                     data-testid="input-message"
@@ -1900,8 +1992,8 @@ const handleSend = async (rawMessage: string, appendUser = true) => {
                   ) : (
                     <button
                       type="button"
-                      onClick={() => handleSend(draft)}
-                      disabled={!draft.trim()}
+                      onClick={sendDraft}
+                      disabled={(!draft.trim() && !attachment) || attaching}
                       className="mb-0.5 grid size-10 shrink-0 place-items-center rounded-[14px] bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] shadow-[0_7px_18px_hsl(183_91%_45%_/_0.22)] transition-all hover:-translate-y-0.5 hover:shadow-[0_9px_21px_hsl(183_91%_45%_/_0.32)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
                       aria-label="Send message"
                       data-testid="button-send"
