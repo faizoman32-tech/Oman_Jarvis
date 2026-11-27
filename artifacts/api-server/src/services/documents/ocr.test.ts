@@ -5,6 +5,7 @@ import { after, describe, it } from "node:test";
 import { eq } from "drizzle-orm";
 import { db, documentsTable, memoryEventsTable } from "@workspace/db";
 import { DocumentStore, extractText, isImageFile } from "./index";
+import { readWithPaddle } from "./paddle-ocr";
 import { MAX_OCR_SIDE, OcrTimeoutError, imageSize, recognizeImageText, shrinkImage } from "./ocr";
 
 // Real images made for these tests (rendered text, not mocks). They sit next to the intelligence tests.
@@ -244,5 +245,31 @@ describe("uploading the same file again after a failed reading", () => {
     assert.equal(second.created, false);
     assert.equal(second.document.id, first.document.id);
     assert.ok(Date.now() - started < 3_000, "no second OCR run");
+  });
+});
+
+describe("PaddleOCR rescue for hard photos", () => {
+  it("reads English text locally with PaddleOCR, with a confidence on Tesseract's scale", async () => {
+    const reading = await readWithPaddle(fixture("scan-education.png"));
+    assert.ok(reading.text.includes("Chapter 3 assignment is due on 15/03/2026"), reading.text);
+    assert.ok(reading.confidence > 90 && reading.confidence <= 100, `confidence ${reading.confidence}`);
+    assert.ok(reading.lines >= 2);
+  });
+
+  it("finds no readable text in a blank image", async () => {
+    const reading = await readWithPaddle(fixture("blank-page.png"));
+    assert.equal(reading.lines, 0);
+  });
+
+  it("does not hand a bilingual (English and Arabic) bill to PaddleOCR, which would drop the Arabic", async () => {
+    const result = await recognizeImageText(fixture("bill-bilingual.jpg"));
+    assert.match(result.scriptLabel, /^Arabic/);
+    assert.ok(result.text.includes("فاتورة ضريبية"), result.text);
+  });
+
+  it("keeps clean scans on Tesseract, which reads them exactly", async () => {
+    const result = await recognizeImageText(fixture("scan-finance.jpg"));
+    assert.doesNotMatch(result.scriptLabel, /PaddleOCR/);
+    assert.ok(result.text.includes("AED 3,200.50"), result.text);
   });
 });

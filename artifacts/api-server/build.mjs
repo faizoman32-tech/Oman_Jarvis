@@ -36,6 +36,10 @@ async function buildAll() {
       // OCR: the native canvas binaries and the tesseract worker load their own files at runtime, so they must not be bundled.
       "@napi-rs/*",
       "tesseract.js",
+      // PaddleOCR: ONNX models, the native ONNX runtime and OpenCV's wasm build are loaded from node_modules at runtime.
+      "@gutenye/*",
+      "onnxruntime-node",
+      "@techstark/opencv-js",
       "bcrypt",
       "argon2",
       "fsevents",

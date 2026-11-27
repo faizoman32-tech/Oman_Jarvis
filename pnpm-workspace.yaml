@@ -151,5 +151,8 @@ overrides:
 
 allowBuilds:
   esbuild: true
+  # onnxruntime-node and sharp ship prebuilt binaries; their install scripts are not needed (PaddleOCR verified without them).
+  onnxruntime-node: false
+  sharp: false
   # tesseract.js only prints a donation message in its install script; nothing needs to run.
   tesseract.js: false

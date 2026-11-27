@@ -10,6 +10,7 @@
  */
 
 import { mkdirSync } from "node:fs";
+import { readWithPaddle } from "./paddle-ocr";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -156,7 +157,7 @@ export async function shrinkImage(image: Buffer, maxSide: number): Promise<Buffe
  * 3. Only the chosen group reads the full images.
  * Throws OcrTimeoutError when the limit is reached.
  */
-export async function recognizeImages(images: Buffer[], timeoutMs = OCR_TIMEOUT_MS): Promise<OcrBatch> {
+export async function recognizeImages(images: Buffer[], timeoutMs = OCR_TIMEOUT_MS, options: { allowPaddle?: boolean } = {}): Promise<OcrBatch> {
   if (images.length === 0) throw new Error("No images to read.");
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
@@ -164,15 +165,25 @@ export async function recognizeImages(images: Buffer[], timeoutMs = OCR_TIMEOUT_
   const previews = await withLimit(Promise.all(pages.slice(0, OCR_SELECTION_PAGES).map((page) => shrinkImage(page, PREVIEW_SIDE))), remaining());
 
   let best: { group: (typeof OCR_SCRIPT_GROUPS)[number]; worker: Worker; results: OcrResult[]; score: number } | null = null;
+  let confidentArabicWords = 0;
   try {
     for (const [index, group] of OCR_SCRIPT_GROUPS.entries()) {
       if (best && index >= ALWAYS_COMPARED && best.score >= EARLY_ACCEPT_CONFIDENCE) break;
+      if (best && index === ALWAYS_COMPARED && options.allowPaddle && pages.length === 1 && best.score < HARD_IMAGE_CONFIDENCE) {
+        // Neither Latin nor Arabic reads clearly: a hard photo. PaddleOCR reads Latin text on photos far better.
+        const rescued = await paddleRescue(pages[0]!, confidentArabicWords, remaining());
+        if (rescued) return { results: [rescued], script: "latin", scriptLabel: "Latin (PaddleOCR)" };
+      }
       const worker = await startWorker(group.languages, remaining());
       try {
         const results: OcrResult[] = [];
         for (const preview of previews) {
-          const { data } = await withLimit(worker.recognize(preview), remaining());
+          const { data } = await withLimit(worker.recognize(preview, {}, { blocks: group.id === "arabic" }), remaining());
           results.push({ text: data.text, confidence: data.confidence });
+          if (group.id === "arabic") {
+            const words = (data.blocks ?? []).flatMap((block) => block.paragraphs.flatMap((paragraph) => paragraph.lines.flatMap((line) => line.words)));
+            confidentArabicWords += words.filter((word) => word.confidence >= ARABIC_WORD_CONFIDENCE && ARABIC_WORD.test(word.text)).length;
+          }
         }
         const score = averageConfidence(results);
         // Strictly better only: an equal score keeps the earlier (Latin) group.
@@ -204,8 +215,34 @@ export async function recognizeImages(images: Buffer[], timeoutMs = OCR_TIMEOUT_
   }
 }
 
-/** Reads the text in one image. */
+/** Below this, after Latin and Arabic, Tesseract is struggling (a real photo rather than a clean scan). */
+const HARD_IMAGE_CONFIDENCE = 70;
+/** PaddleOCR's reading is used only when it is at least this confident. */
+const PADDLE_ACCEPT_CONFIDENCE = 80;
+/** Two or more confidently read Arabic words in the Arabic group's preview mean the image has Arabic text, which PaddleOCR would drop. */
+const ARABIC_WORD = /[؀-ۿ]{3,}/;
+/** An Arabic word counts only when read this confidently: on a noisy photo the Arabic model invents low-confidence "words". */
+const ARABIC_WORD_CONFIDENCE = 80;
+const ARABIC_WORDS_SEEN = 2;
+
+/**
+ * Reads a hard photo with PaddleOCR. Returns null, so Tesseract carries on, when the image has Arabic
+ * (PaddleOCR leaves Arabic out silently), when PaddleOCR is not confident, or when it cannot run.
+ */
+async function paddleRescue(page: Buffer, confidentArabicWords: number, timeoutMs: number): Promise<OcrResult | null> {
+  if (confidentArabicWords >= ARABIC_WORDS_SEEN) return null;
+  try {
+    const reading = await withLimit(readWithPaddle(page), timeoutMs);
+    if (reading.lines === 0 || reading.confidence < PADDLE_ACCEPT_CONFIDENCE) return null;
+    return { text: reading.text, confidence: reading.confidence };
+  } catch (error) {
+    if (error instanceof OcrTimeoutError) throw error;
+    return null; // PaddleOCR could not run here: Tesseract carries on
+  }
+}
+
+/** Reads the text in one image. A hard photo may be read by PaddleOCR (see recognizeImages). */
 export async function recognizeImageText(content: Buffer, timeoutMs = OCR_TIMEOUT_MS): Promise<OcrResult & { scriptLabel: string }> {
-  const batch = await recognizeImages([content], timeoutMs);
+  const batch = await recognizeImages([content], timeoutMs, { allowPaddle: true });
   return { ...batch.results[0]!, scriptLabel: batch.scriptLabel };
 }
