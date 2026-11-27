@@ -1,7 +1,7 @@
-import { and, eq, isNotNull, lt } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { db, documentsTable, memoryEventsTable, type DocumentRecord, type ExtractionStatus } from "@workspace/db";
 import { decryptSecret, encryptSecret, tokenKeyProblem } from "../google/crypto";
-import type { DocumentIntelligence, KeyFacts, StructuredResult } from "./intelligence";
+import { analyzeDocument, INTELLIGENCE_VERSION, type DocumentIntelligence, type KeyFacts, type StructuredResult } from "./intelligence";
 
 /**
  * Privacy at rest. Text, facts and summaries of SENSITIVE documents (identity and health)
@@ -130,4 +130,52 @@ export async function purgeExpiredDocuments(now: Date = new Date()): Promise<num
     });
   }
   return expired.length;
+}
+
+export type BackfillResult = { analysed: number; sealed: number; skipped: number };
+
+/**
+ * Analyses documents saved before the current intelligence version (category, facts, fields) and
+ * seals the ones that turn out to be sensitive. Safe to run again: only documents still missing the
+ * current analysis are touched. It does not change a document's retention or its "updated" date, and
+ * when the encryption key is missing it leaves sensitive documents exactly as they are instead of
+ * removing their text. `ownerKey` limits it to one owner (tests use this; the server runs it for all).
+ */
+export async function backfillDocumentIntelligence(options: { ownerKey?: string } = {}): Promise<BackfillResult> {
+  const outdated = or(
+    isNull(documentsTable.intelligence),
+    sql`coalesce((${documentsTable.intelligence}->>'version')::int, 0) < ${INTELLIGENCE_VERSION}`,
+  );
+  const rows = await db.select().from(documentsTable)
+    .where(options.ownerKey ? and(eq(documentsTable.ownerKey, options.ownerKey), outdated) : outdated);
+  const result: BackfillResult = { analysed: 0, sealed: 0, skipped: 0 };
+  for (const row of rows) {
+    const plain = decodeDocument(row);
+    const analysis = analyzeDocument({ filename: row.filename, text: plain.extractedText });
+    const sensitive = analysis.classification.sensitivity === "sensitive";
+    if (sensitive && sealingProblem()) {
+      result.skipped += 1;
+      continue;
+    }
+    const stored = prepareStorage({
+      analysis, text: plain.extractedText, status: row.extractionStatus, error: row.extractionError, retentionDays: null,
+    });
+    const summary = plain.aiSummary && sensitive ? seal(plain.aiSummary) : plain.aiSummary;
+    await db.transaction(async (tx) => {
+      await tx.update(documentsTable).set({
+        extractedText: stored.extractedText,
+        intelligence: stored.intelligence,
+        aiSummary: summary,
+        // Retention and the "updated" date are the owner's: the analysis does not change them.
+      }).where(eq(documentsTable.id, row.id));
+      await tx.insert(memoryEventsTable).values({
+        ownerKey: row.ownerKey, entityType: "document", entityId: row.id, action: "analysed",
+        changes: { category: { from: null, to: analysis.classification.categoryId }, ...(sensitive ? { sealed: { from: false, to: true } } : {}) },
+        source: "system:backfill",
+      });
+    });
+    result.analysed += 1;
+    if (sensitive) result.sealed += 1;
+  }
+  return result;
 }

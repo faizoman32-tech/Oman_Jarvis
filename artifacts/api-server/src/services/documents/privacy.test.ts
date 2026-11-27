@@ -1,11 +1,11 @@
 import "./sealing-test-key";
 import { strict as assert } from "node:assert";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { after, describe, it } from "node:test";
 import { eq } from "drizzle-orm";
 import { db, documentsTable, memoryEventsTable } from "@workspace/db";
 import { DocumentStore } from "./index";
-import { SENSITIVE_DEFAULT_RETENTION_DAYS, purgeExpiredDocuments, seal, unseal } from "./storage";
+import { SENSITIVE_DEFAULT_RETENTION_DAYS, backfillDocumentIntelligence, purgeExpiredDocuments, seal, unseal } from "./storage";
 
 const owner = `privacy-${randomUUID()}`;
 const store = new DocumentStore({ ownerKey: owner, source: "test" });
@@ -144,5 +144,72 @@ describe("retention", () => {
     await db.update(documentsTable).set({ retainUntil: new Date(Date.now() + 86_400_000) }).where(eq(documentsTable.id, document.id));
     await purgeExpiredDocuments(new Date());
     assert.equal((await store.get(document.id)).extractedText, "Keep me.");
+  });
+});
+
+describe("backfill of documents saved before Phase 9", () => {
+  /** A row as Phase 8 stored it: plain text, no analysis, no retention. */
+  async function oldDocument(filename: string, text: string, aiSummary: string | null = null) {
+    const content = `${text} Ref ${randomUUID()}`;
+    const [row] = await db.insert(documentsTable).values({
+      ownerKey: owner, filename, mimeType: "text/plain", sizeBytes: content.length,
+      sha256: createHash("sha256").update(content).digest("hex"), source: "upload",
+      extractionStatus: "extracted", extractionError: null, extractedText: content, aiSummary,
+      updatedAt: new Date("2026-11-11T10:00:00Z"),
+    }).returning();
+    return row!;
+  }
+
+  it("analyses an old standard document and leaves its text, retention and date as they were", async () => {
+    const old = await oldDocument("old-statement.txt", "Bank statement. Total amount due AED 1,250.00. Payment due by 2026-12-01.");
+    const result = await backfillDocumentIntelligence({ ownerKey: owner });
+    assert.ok(result.analysed >= 1);
+    const raw = await rawRow(old.id);
+    const intelligence = raw.intelligence as { version: number; classification: { categoryId: string }; structured: { fields: { total_due: { value: string } } } };
+    assert.equal(intelligence.version, 2);
+    assert.equal(intelligence.classification.categoryId, "finance");
+    assert.equal(intelligence.structured.fields.total_due.value, "AED 1,250.00");
+    assert.equal(raw.extractedText, old.extractedText, "standard text stays plain and searchable");
+    assert.equal(raw.retainUntil, null, "no retention is imposed on an old document");
+    assert.equal(raw.updatedAt.toISOString(), "2026-11-11T10:00:00.000Z", "the updated date is the owner's and does not change");
+    const events = await db.select().from(memoryEventsTable).where(eq(memoryEventsTable.entityId, old.id));
+    assert.ok(events.some((event) => event.action === "analysed" && event.source === "system:backfill"));
+  });
+
+  it("seals an old sensitive document and its summary, and keeps it readable to the owner", async () => {
+    const old = await oldDocument("old-passport.txt", "PASSPORT. Nationality: Jordanian. Date of birth: 04 Mar 1988. Place of birth: Amman.", "Jordanian passport.");
+    await backfillDocumentIntelligence({ ownerKey: owner });
+    const raw = await rawRow(old.id);
+    assert.ok(raw.extractedText?.startsWith("enc:"), "the text is sealed now");
+    assert.ok(raw.aiSummary?.startsWith("enc:"), "the summary is sealed too");
+    assert.ok(!JSON.stringify(raw).includes("Jordanian"), "no readable identity details are left in the row");
+    assert.equal(raw.retainUntil, null, "the one-year default is not applied to an existing document");
+    const readable = await store.get(old.id);
+    assert.ok(readable.extractedText?.includes("Nationality: Jordanian"));
+    assert.equal(readable.aiSummary, "Jordanian passport.");
+  });
+
+  it("does nothing the second time", async () => {
+    await backfillDocumentIntelligence({ ownerKey: owner });
+    const again = await backfillDocumentIntelligence({ ownerKey: owner });
+    assert.deepEqual(again, { analysed: 0, sealed: 0, skipped: 0 });
+  });
+
+  it("leaves a sensitive document untouched while the encryption key is missing, then seals it once the key is back", async () => {
+    const old = await oldDocument("old-lab.txt", "Laboratory report for the patient. Blood test normal. Prescription dosage 10 mg.");
+    const saved = process.env.JARVIS_TOKEN_KEY;
+    delete process.env.JARVIS_TOKEN_KEY;
+    try {
+      const result = await backfillDocumentIntelligence({ ownerKey: owner });
+      assert.equal(result.skipped, 1);
+      const raw = await rawRow(old.id);
+      assert.equal(raw.extractedText, old.extractedText, "the text is not removed");
+      assert.equal(raw.intelligence, null, "it is left for a later run");
+    } finally {
+      if (saved !== undefined) process.env.JARVIS_TOKEN_KEY = saved;
+    }
+    const later = await backfillDocumentIntelligence({ ownerKey: owner });
+    assert.equal(later.sealed, 1);
+    assert.ok((await rawRow(old.id)).extractedText?.startsWith("enc:"));
   });
 });

@@ -3,7 +3,7 @@ import app from "./app";
 import { logger } from "./lib/logger";
 import { runService } from "./services/runs";
 import { startTelegramFromEnv } from "./services/telegram";
-import { purgeExpiredDocuments } from "./services/documents/storage";
+import { backfillDocumentIntelligence, purgeExpiredDocuments } from "./services/documents/storage";
 
 const rawPort = process.env["PORT"];
 
@@ -45,6 +45,14 @@ app.listen(port, (err) => {
   };
   purgeDocuments();
   setInterval(purgeDocuments, 60 * 60 * 1000).unref();
+
+  // Documents saved before the current analysis existed are analysed once (and sealed if sensitive).
+  backfillDocumentIntelligence()
+    .then((result) => {
+      if (result.analysed > 0 || result.skipped > 0) logger.info(result, "Analysed documents saved before the current document intelligence");
+      if (result.skipped > 0) logger.warn({ skipped: result.skipped }, "Sensitive documents were left unanalysed: JARVIS_TOKEN_KEY is not set");
+    })
+    .catch(() => logger.warn("Could not analyse older documents"));
 
   // Telegram runs only when TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USER_IDS are set.
   startTelegramFromEnv(logger);
