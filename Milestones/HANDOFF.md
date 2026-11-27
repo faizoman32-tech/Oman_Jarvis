@@ -82,3 +82,13 @@ no next phase without approval; stop after the final report and wait for review.
 ## Next: Phase 10
 Waiting for Oman's review of Phase 9 and the Phase 10 brief. Do not start Phase 10 without approval.
 Start by reading Milestones/Phase 9.txt and this file.
+
+Requested by Oman (2026-11-27), to include in a suitable phase: browser handling like the "Claude in Chrome"
+tool - open pages, read them as text, click and type, screenshots. Not started (Phase 8 left it unimplemented).
+Before building, ask Oman to approve the browser package (Playwright + ~150 MB Chromium, or driving his own
+Chrome) and to list the sites Jarvis may use. Design: allowed sites only; every submit, send or payment needs an
+approval card; stop and hand over at logins, OTP and CAPTCHA (never type passwords); log and screenshot each action.
+Government portals stay blocked for direct login.
+
+Also open from Phase 9: documents saved before Phase 9 have no category/sensitivity in the Memory panel (they
+were never analysed; the tools analyse them on the fly). A one-time backfill was offered to Oman, not yet run.
