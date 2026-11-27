@@ -1,11 +1,11 @@
 import { strict as assert } from "node:assert";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { after, describe, it } from "node:test";
 import { eq } from "drizzle-orm";
 import { db, documentsTable, memoryEventsTable } from "@workspace/db";
 import { DocumentStore, extractText, isImageFile } from "./index";
-import { OcrTimeoutError, imageSize, recognizeImageText } from "./ocr";
+import { MAX_OCR_SIDE, OcrTimeoutError, imageSize, recognizeImageText, shrinkImage } from "./ocr";
 
 // Real images made for these tests (rendered text, not mocks). They sit next to the intelligence tests.
 const FIXTURES = new URL("./intelligence/fixtures/", import.meta.url);
@@ -186,5 +186,63 @@ describe("OCR text in the document store (database)", () => {
     assert.equal(intelligence.textOrigin, "ocr");
     assert.equal(intelligence.classification.categoryId, "finance");
     assert.ok(intelligence.facts.deadlines.some((fact) => fact.value === "2026-12-05"));
+  });
+});
+
+describe("OCR speed on photos and retrying a failed upload", () => {
+  it("shrinks a large image to the OCR size limit, and leaves a small one as it is", async () => {
+    const small = fixture("scan-education.png");
+    assert.equal(await shrinkImage(small, MAX_OCR_SIDE), small, "a small image is not copied");
+    const shrunk = await shrinkImage(fixture("bill-bilingual.jpg"), MAX_OCR_SIDE);
+    const size = imageSize(shrunk)!;
+    assert.equal(Math.max(size.width, size.height), MAX_OCR_SIDE);
+    assert.equal(Math.round((size.width / size.height) * 100), Math.round((2800 / 1100) * 100), "the shape is kept");
+  });
+
+  it("reads an English and Arabic bill with both languages, in well under the time limit", async () => {
+    const started = Date.now();
+    const result = await recognizeImageText(fixture("bill-bilingual.jpg"));
+    const seconds = (Date.now() - started) / 1000;
+    assert.match(result.scriptLabel, /^Arabic/, "the Arabic group reads both scripts, so it wins on a bilingual bill");
+    assert.ok(result.text.includes("DUBAI ELECTRICITY AND WATER AUTHORITY"), result.text);
+    assert.ok(result.text.includes("فاتورة ضريبية"), result.text);
+    assert.ok(result.text.includes("AED 534.14"), result.text);
+    assert.ok(seconds < 60, `took ${seconds.toFixed(1)} s`);
+  });
+});
+
+describe("uploading the same file again after a failed reading", () => {
+  const owner = `ocr-retry-${randomUUID()}`;
+  const store = new DocumentStore({ ownerKey: owner, source: "test" });
+  after(async () => {
+    await db.delete(documentsTable).where(eq(documentsTable.ownerKey, owner));
+    await db.delete(memoryEventsTable).where(eq(memoryEventsTable.ownerKey, owner));
+  });
+
+  it("reads it again instead of returning the earlier failure", async () => {
+    const image = fixture("scan-finance.jpg");
+    // As stored after a timeout.
+    const [failed] = await db.insert(documentsTable).values({
+      ownerKey: owner, filename: "bill.jpg", mimeType: "image/jpeg", sizeBytes: image.length,
+      sha256: createHash("sha256").update(image).digest("hex"), source: "upload",
+      extractionStatus: "failed", extractionError: "Reading the image took too long, so it was stopped.", extractedText: null,
+    }).returning();
+    const { document, created } = await store.register({ filename: "bill.jpg", mimeType: "image/jpeg", contentBase64: image.toString("base64") });
+    assert.equal(created, false, "it is the same document, not a duplicate");
+    assert.equal(document.id, failed!.id);
+    assert.equal(document.extractionStatus, "extracted");
+    assert.match(document.extractedText ?? "", /AED 3,200\.50/);
+    const events = await db.select().from(memoryEventsTable).where(eq(memoryEventsTable.entityId, failed!.id));
+    assert.ok(events.some((event) => event.action === "updated"), "the new reading is in the history");
+  });
+
+  it("returns a document that was read successfully as it is, without reading it again", async () => {
+    const image = fixture("scan-education.png");
+    const first = await store.register({ filename: "notes.png", mimeType: "image/png", contentBase64: image.toString("base64") });
+    const started = Date.now();
+    const second = await store.register({ filename: "notes.png", mimeType: "image/png", contentBase64: image.toString("base64") });
+    assert.equal(second.created, false);
+    assert.equal(second.document.id, first.document.id);
+    assert.ok(Date.now() - started < 3_000, "no second OCR run");
   });
 });

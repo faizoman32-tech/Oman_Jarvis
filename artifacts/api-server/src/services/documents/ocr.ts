@@ -127,25 +127,51 @@ function averageConfidence(results: OcrResult[]): number {
   return results.reduce((sum, result) => sum + result.confidence, 0) / results.length;
 }
 
+/** Images larger than this (longest side, pixels) are shrunk before OCR: phone photos are often 4000 px and read just as well at this size. */
+export const MAX_OCR_SIDE = 2_500;
+/** The script group is chosen on copies this small (longest side); only the chosen group reads the full image. */
+const PREVIEW_SIDE = 1_400;
+/** After the Latin and Arabic groups, a score this high is accepted without trying the other scripts. */
+const EARLY_ACCEPT_CONFIDENCE = 85;
+/** How many groups are always compared before an early accept (Latin and Arabic: an English + Arabic bill reads best with Arabic). */
+const ALWAYS_COMPARED = 2;
+
+/** A copy no larger than maxSide on its longest side, as PNG. Returns the image itself when it is already small enough. */
+export async function shrinkImage(image: Buffer, maxSide: number): Promise<Buffer> {
+  const size = imageSize(image);
+  if (!size || Math.max(size.width, size.height) <= maxSide) return image;
+  const { createCanvas, loadImage } = await import("@napi-rs/canvas");
+  const picture = await loadImage(image);
+  const scale = maxSide / Math.max(picture.width, picture.height);
+  const canvas = createCanvas(Math.max(1, Math.round(picture.width * scale)), Math.max(1, Math.round(picture.height * scale)));
+  canvas.getContext("2d").drawImage(picture, 0, 0, canvas.width, canvas.height);
+  return canvas.encode("png");
+}
+
 /**
- * Reads the text of one document's images. Chooses the script group on the first pages,
- * then reads every image with it, all within one time limit.
+ * Reads the text of one document's images, all within one time limit.
+ * 1. Large images are shrunk (MAX_OCR_SIDE).
+ * 2. The script group is chosen on small preview copies of the first pages: Latin and Arabic are always compared;
+ *    if one of them reads clearly the other scripts are skipped, otherwise every group is tried.
+ * 3. Only the chosen group reads the full images.
  * Throws OcrTimeoutError when the limit is reached.
  */
 export async function recognizeImages(images: Buffer[], timeoutMs = OCR_TIMEOUT_MS): Promise<OcrBatch> {
   if (images.length === 0) throw new Error("No images to read.");
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
-  const selectionImages = images.slice(0, OCR_SELECTION_PAGES);
+  const pages = await withLimit(Promise.all(images.map((image) => shrinkImage(image, MAX_OCR_SIDE))), remaining());
+  const previews = await withLimit(Promise.all(pages.slice(0, OCR_SELECTION_PAGES).map((page) => shrinkImage(page, PREVIEW_SIDE))), remaining());
 
   let best: { group: (typeof OCR_SCRIPT_GROUPS)[number]; worker: Worker; results: OcrResult[]; score: number } | null = null;
   try {
-    for (const group of OCR_SCRIPT_GROUPS) {
+    for (const [index, group] of OCR_SCRIPT_GROUPS.entries()) {
+      if (best && index >= ALWAYS_COMPARED && best.score >= EARLY_ACCEPT_CONFIDENCE) break;
       const worker = await startWorker(group.languages, remaining());
       try {
         const results: OcrResult[] = [];
-        for (const image of selectionImages) {
-          const { data } = await withLimit(worker.recognize(image), remaining());
+        for (const preview of previews) {
+          const { data } = await withLimit(worker.recognize(preview), remaining());
           results.push({ text: data.text, confidence: data.confidence });
         }
         const score = averageConfidence(results);
@@ -162,9 +188,14 @@ export async function recognizeImages(images: Buffer[], timeoutMs = OCR_TIMEOUT_
       }
     }
     const chosen = best!;
-    const results = [...chosen.results];
-    for (const image of images.slice(OCR_SELECTION_PAGES)) {
-      const { data } = await withLimit(chosen.worker.recognize(image), remaining());
+    const results: OcrResult[] = [];
+    for (const [index, page] of pages.entries()) {
+      // A preview that is the page itself (already small) was read in full: its result is reused.
+      if (index < previews.length && previews[index] === page) {
+        results.push(chosen.results[index]!);
+        continue;
+      }
+      const { data } = await withLimit(chosen.worker.recognize(page), remaining());
       results.push({ text: data.text, confidence: data.confidence });
     }
     return { results, script: chosen.group.id, scriptLabel: chosen.group.label };

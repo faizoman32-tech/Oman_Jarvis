@@ -288,8 +288,9 @@ export class DocumentStore {
     const [existing] = await db.select().from(documentsTable)
       .where(and(eq(documentsTable.ownerKey, this.scope.ownerKey), eq(documentsTable.sha256, sha256)));
     if (existing) {
-      // Files saved before PDF/DOCX reading existed are read now, once, when uploaded again.
-      if (existing.extractionStatus === "unsupported" && (isPdfFile(existing.mimeType, existing.filename) || isDocxFile(existing.mimeType, existing.filename) || isImageFile(existing.mimeType, existing.filename))) {
+      // A file whose text was not read before (unsupported then, or a failure such as a timeout) is read
+      // again when the same file is uploaded again: the owner is retrying.
+      if (existing.extractionStatus !== "extracted") {
         const retry = await extractText(content, existing.mimeType, existing.filename);
         const analysis = analyzeDocument({ filename: existing.filename, text: retry.text, textOrigin: retry.origin ?? "text" });
         const stored = prepareStorage({ analysis, text: retry.text, status: retry.status, error: retry.error, retentionDays: input.retentionDays });
