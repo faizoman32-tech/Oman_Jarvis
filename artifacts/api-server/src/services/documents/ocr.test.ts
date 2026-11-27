@@ -46,6 +46,58 @@ describe("OCR of images", () => {
     assert.equal(imageSize(Buffer.from("not an image at all")), null);
   });
 
+  describe("JPEG headers are read the way a decoder reads them", () => {
+    const sof = (height: number, width: number) => Buffer.from([0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 255, width >> 8, width & 255, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01]);
+    const sos = Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x12, 0x34]);
+    const soi = Buffer.from([0xff, 0xd8]);
+    const eoi = Buffer.from([0xff, 0xd9]);
+    const app1 = (payload: Buffer) => Buffer.concat([Buffer.from([0xff, 0xe1, (payload.length + 2) >> 8, (payload.length + 2) & 255]), payload]);
+
+    it("reads the size of a plain JPEG", () => {
+      assert.deepEqual(imageSize(Buffer.concat([soi, sof(300, 1400), sos, eoi])), { width: 1400, height: 300 });
+    });
+
+    it("refuses a JPEG with two frame headers (a small decoy and a huge real one)", async () => {
+      const decoy = Buffer.concat([soi, sof(10, 10), sof(60_000, 60_000), sos, eoi]);
+      assert.equal(imageSize(decoy), null);
+      const result = await extractText(decoy, "image/jpeg", "decoy.jpg");
+      assert.equal(result.status, "failed");
+      assert.match(result.error ?? "", /size could not be read/);
+    });
+
+    it("refuses a JPEG whose frame header only appears after the image data starts", () => {
+      assert.equal(imageSize(Buffer.concat([soi, sos, sof(1, 1), eoi])), null);
+    });
+
+    it("does not read a thumbnail embedded in a metadata segment as the image size", () => {
+      const withThumbnail = Buffer.concat([soi, app1(sof(8, 8)), sof(100, 200), sos, eoi]);
+      assert.deepEqual(imageSize(withThumbnail), { width: 200, height: 100 });
+    });
+
+    it("walks past standalone markers, which have no length", () => {
+      assert.deepEqual(imageSize(Buffer.concat([soi, Buffer.from([0xff, 0xd0]), Buffer.from([0xff, 0x01]), sof(300, 1400), sos, eoi])), { width: 1400, height: 300 });
+    });
+
+    it("accepts fill bytes before a marker, and refuses a file that loses its place", () => {
+      assert.deepEqual(imageSize(Buffer.concat([soi, Buffer.from([0xff, 0xff]), sof(300, 1400), sos, eoi])), { width: 1400, height: 300 });
+      assert.equal(imageSize(Buffer.concat([soi, Buffer.from([0x12, 0x34, 0x56]), sof(300, 1400), sos, eoi])), null);
+    });
+
+    it("refuses a segment whose declared length runs past the end of the file", () => {
+      assert.equal(imageSize(Buffer.concat([soi, Buffer.from([0xff, 0xe1, 0xff, 0xff, 0x00]), sof(300, 1400)])), null);
+    });
+  });
+
+  it("refuses a PNG whose first chunk is not its header", () => {
+    const png = Buffer.alloc(33);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png, 0);
+    png.writeUInt32BE(13, 8);
+    png.write("tEXt", 12, "ascii");
+    png.writeUInt32BE(10, 16);
+    png.writeUInt32BE(10, 20);
+    assert.equal(imageSize(png), null);
+  });
+
   it("refuses a small PNG that declares an enormous image (a decompression bomb)", async () => {
     const header = Buffer.alloc(33);
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header, 0);

@@ -37,21 +37,48 @@ export const MAX_IMAGE_PIXELS = 40_000_000;
 /** Width and height from the PNG or JPEG header, without decoding the image. Null when the header cannot be read. */
 export function imageSize(content: Buffer): { width: number; height: number } | null {
   if (content.length > 24 && content.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    // The first chunk of a PNG must be its 13-byte header; a decoder rejects anything else.
+    if (content.readUInt32BE(8) !== 13 || content.toString("ascii", 12, 16) !== "IHDR") return null;
     return { width: content.readUInt32BE(16), height: content.readUInt32BE(20) };
   }
-  if (content.length > 4 && content[0] === 0xff && content[1] === 0xd8) {
-    let index = 2;
-    while (index + 9 < content.length) {
-      if (content[index] !== 0xff) { index += 1; continue; }
-      const marker = content[index + 1]!;
-      if (marker === 0xff) { index += 1; continue; }
-      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-        return { height: content.readUInt16BE(index + 5), width: content.readUInt16BE(index + 7) };
-      }
-      index += 2 + content.readUInt16BE(index + 2);
-    }
-  }
+  if (content.length > 4 && content[0] === 0xff && content[1] === 0xd8) return jpegSize(content);
   return null;
+}
+
+/**
+ * Reads a JPEG's frame size the way a decoder walks the file, so this check and the decoder agree
+ * on which size counts: markers are walked segment by segment (no byte-by-byte scanning into segment
+ * data such as an embedded thumbnail), standalone markers have no length, and the header ends at the
+ * start of the image data. Anything ambiguous returns null, and the caller refuses the file: a
+ * missing frame header, a second one, a lost marker, or a length that does not fit.
+ */
+function jpegSize(content: Buffer): { width: number; height: number } | null {
+  let frame: { width: number; height: number } | null = null;
+  let index = 2;
+  while (index + 2 <= content.length) {
+    if (content[index] !== 0xff) return null;
+    let marker = content[index + 1]!;
+    // Any number of 0xFF fill bytes may precede a marker.
+    while (marker === 0xff && index + 2 < content.length) {
+      index += 1;
+      marker = content[index + 1]!;
+    }
+    if (marker === 0x00 || marker === 0xff) return null;
+    index += 2;
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue; // standalone: no length
+    if (marker === 0xd9) break; // end of image
+    if (index + 2 > content.length) return null;
+    const length = content.readUInt16BE(index);
+    if (length < 2 || index + length > content.length) return null;
+    const isFrame = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (isFrame) {
+      if (frame || length < 8) return null; // a second frame header is invalid
+      frame = { height: content.readUInt16BE(index + 3), width: content.readUInt16BE(index + 5) };
+    }
+    if (marker === 0xda) return frame; // image data starts: the header is complete
+    index += length;
+  }
+  return frame;
 }
 
 export type OcrResult = { text: string; confidence: number };
