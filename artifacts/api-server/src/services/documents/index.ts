@@ -19,7 +19,7 @@ import { parseInput, RecordInputError, RecordNotFoundError, type RecordScope } f
 import { containsSecretValue, redactSecrets } from "../security/secrets";
 import { analyzeDocument, INTELLIGENCE_VERSION, type DocumentIntelligence } from "./intelligence";
 import { decodeDocument, MAX_RETENTION_DAYS, prepareStorage, sealingProblem, seal } from "./storage";
-import { imageSize, MAX_IMAGE_PIXELS, MIN_OCR_CONFIDENCE, OcrTimeoutError, recognizeImageText } from "./ocr";
+import { imageSize, MAX_IMAGE_PIXELS, MIN_OCR_CONFIDENCE, OCR_TIMEOUT_MS, OcrTimeoutError, recognizeImageText } from "./ocr";
 import { readScannedPdf } from "./scanned-pdf";
 import { OfficeReadError, officeKindOf, readOfficeText, type OfficeKind } from "./office";
 
@@ -235,10 +235,11 @@ async function extractDocx(content: Buffer, timeoutMs: number): Promise<Extracti
 }
 
 /** Extracts text only where it can be done faithfully; otherwise says why not. */
-export async function extractText(content: Buffer, mimeType: string, filename: string, timeoutMs = PARSE_TIMEOUT_MS): Promise<Extraction> {
-  if (isPdfFile(mimeType, filename)) return extractPdf(content, timeoutMs);
-  if (isDocxFile(mimeType, filename)) return extractDocx(content, timeoutMs);
-  if (isImageFile(mimeType, filename)) return extractImage(content, timeoutMs);
+export async function extractText(content: Buffer, mimeType: string, filename: string, timeoutMs?: number): Promise<Extraction> {
+  if (isPdfFile(mimeType, filename)) return extractPdf(content, timeoutMs ?? PARSE_TIMEOUT_MS);
+  if (isDocxFile(mimeType, filename)) return extractDocx(content, timeoutMs ?? PARSE_TIMEOUT_MS);
+  // OCR has its own, longer limit: the first image read downloads language data for each script group.
+  if (isImageFile(mimeType, filename)) return extractImage(content, timeoutMs ?? OCR_TIMEOUT_MS);
   const office = officeKindOf(mimeType, filename);
   if (office) return extractOffice(content, office);
   const isText = TEXT_TYPES.has(mimeType) || mimeType.startsWith("text/") || TEXT_EXTENSIONS.test(filename);
