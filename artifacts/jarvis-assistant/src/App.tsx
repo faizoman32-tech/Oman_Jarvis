@@ -149,6 +149,7 @@ type SpeechWindow = Window & {
 };
 
 const queryClient = new QueryClient();
+const pagesPreview = import.meta.env.VITE_JARVIS_PAGES === '1';
 const now = () =>
   new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit' }).format(
     new Date(),
@@ -1237,6 +1238,7 @@ function Home() {
 
   /** Sends the draft; with a document attached, the message names it so Jarvis can find and read it. */
   const sendDraft = () => {
+    if (pagesPreview) return;
     if (sendingRef.current || attaching) return;
     if (!attachment) {
       void handleSend(draft);
@@ -1708,6 +1710,7 @@ function Home() {
         </aside>
 
         <main className="flex min-w-0 flex-1 flex-col">
+          {pagesPreview && <div role="status" className="border-b border-[hsl(var(--border))] bg-[hsl(var(--primary)/0.1)] px-4 py-3 text-sm sm:px-7">GitHub Pages preview · The Jarvis API is hosted separately. Chat and browser controls are available in the local app.</div>}
           <header className="flex items-center justify-between border-b border-[hsl(var(--border)/0.76)] bg-[hsl(var(--background)/0.72)] px-4 py-4 backdrop-blur-xl sm:px-7 lg:px-10">
             <div className="flex items-center gap-2.5 md:hidden">
               <button
@@ -1995,6 +1998,7 @@ function Home() {
                   />
                   <textarea
                     ref={composerRef}
+                    disabled={pagesPreview}
                     value={draft}
                     onChange={(event) => setDraft(event.target.value)}
                     onKeyDown={(event) => {
@@ -2025,7 +2029,7 @@ function Home() {
                     <button
                       type="button"
                       onClick={sendDraft}
-                      disabled={(!draft.trim() && !attachment) || attaching}
+                      disabled={pagesPreview || (!draft.trim() && !attachment) || attaching}
                       className="mb-0.5 grid size-10 shrink-0 place-items-center rounded-[14px] bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] shadow-[0_7px_18px_hsl(183_91%_45%_/_0.22)] transition-all hover:-translate-y-0.5 hover:shadow-[0_9px_21px_hsl(183_91%_45%_/_0.32)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
                       aria-label="Send message"
                       data-testid="button-send"
