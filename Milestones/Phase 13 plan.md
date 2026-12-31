@@ -14,3 +14,5 @@ Status · Planned
 ## Product goal
 
 Make Jarvis a practical personal assistant in the spirit of the fictional Jarvis, helping Oman plan work, write code, build applications and manage projects. The user stays in control of project changes and terminal commands.
+
+Oman's rules are called **Bylaws**. Jarvis should follow active Bylaws across chat, coding and terminal workflows, and surface conflicts before acting. Bylaws guide Jarvis's decisions within applicable safety and platform limits. Jarvis must not silently change or ignore them.
