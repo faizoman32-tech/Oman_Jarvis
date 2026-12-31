@@ -1,5 +1,11 @@
 # Jarvis
 
+## Run on this PC
+
+From the project root, run `pnpm install` once, then `pnpm run start:local` to start both the API and web interface. Open http://localhost:5000/. Keep the terminal open while Jarvis is running and press Ctrl+C to stop it. The API uses port 5001.
+
+The source is stored on GitHub. The GitHub Pages site is a static preview. Use the local address for chat, memory and browser controls. Configure the API's local environment file on this PC before starting.
+
 Jarvis is a pnpm workspace for a personal assistant. The web app, API, shared packages, and project notes are kept in separate folders so you can find the right part quickly.
 
 ## Start Jarvis
