@@ -36,7 +36,9 @@ export function nextDaily(date: Date, zone: string): Date {
 export type ParsedReminder = { task: string; dueAt: string; repeat?: "daily"; timeZone: string };
 export function parseReminder(text: string, now = new Date(), zone = defaultTimeZone()): ParsedReminder | undefined {
   const words: Record<string, string> = { one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10", eleven: "11", twelve: "12" };
-  const normalized = text.toLowerCase().replace(/\bat (one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/g, (_, word: string) => "at " + words[word])
+  const normalized = text.toLowerCase().replace(/\b([ap])\s*\.?\s*m\.?(?=\s|$)/g, "$1m")
+    .replace(/^\s*remind me at (.+?) to (.+?)\s*$/, "remind me to $2 at $1")
+    .replace(/\bat (one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/g, (_, word: string) => "at " + words[word])
     .replace(/\s+in the morning\b/g, " am").replace(/\s+in the (?:afternoon|evening)\b/g, " pm");
   const match = /^\s*(?:\/remind(?:@\w+)?|remind me(?: to)?)\s+(.+?)\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(today|tomorrow|every day|daily)?\s*[.!]?\s*$/i.exec(normalized);
   if (!match) return undefined;
