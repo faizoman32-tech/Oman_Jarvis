@@ -8,6 +8,7 @@ import { memoryOwnerKeyFor } from "../services/memory";
 import { telegramStatus } from "../services/telegram";
 import { createToolRegistry } from "../services/tools";
 import { logger } from "../lib/logger";
+import { getAvailability } from "../services/availability";
 
 function ownerKeyOf(req: Request): string {
   return memoryOwnerKeyFor((req as AuthenticatedRequest).auth?.clientId);
@@ -23,6 +24,11 @@ async function googleStatus(ownerKey: string) {
 }
 
 const router: IRouter = Router();
+
+router.get("/availability", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(getAvailability());
+});
 
 /** Connection state of the Telegram bot. Never includes the token or message text. */
 router.get("/integrations/telegram", (_req, res) => {

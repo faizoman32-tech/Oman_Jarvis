@@ -1,5 +1,7 @@
 # Phase 11 — Browser dashboard
 
+Status · Completed and accepted by Oman.
+
 ## Completed
 
 Added a responsive browser dashboard accessible from the Jarvis sidebar and header. It supports Chrome, Edge and Firefox selection, mobile viewport mode, opening and closing sessions, page text, screenshots and optional screenshot refresh every eight seconds.

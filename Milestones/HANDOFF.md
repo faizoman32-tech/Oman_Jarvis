@@ -1,5 +1,11 @@
 # JARVIS — Handoff for Phase 10 (2026-11-27)
 
+## Current progress
+
+Phases 10 and 11 are complete. Oman accepted Phase 11. Phase 12 added the local availability card for the API and Telegram. See `Milestones/Phase 12.md` for verification. The source is on GitHub and the full app runs on this PC at http://localhost:5000/.
+
+The remaining sections preserve the earlier Phase 10 handoff for historical context.
+
 ## Project
 - G:\JARVIS\Faiz-Jarvis-Assistant — pnpm monorepo, Windows.
   API: artifacts/api-server (Express 5, port 5001). Web: artifacts/jarvis-assistant (React/Vite, port 5000).

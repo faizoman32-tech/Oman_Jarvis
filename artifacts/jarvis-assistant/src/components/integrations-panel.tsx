@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, CircleAlert, CircleDashed, Link2, Plug, RefreshCw, ShieldCheck, Unplug, Wrench, X } from 'lucide-react';
 import { customFetch } from '../../../../lib/api-client-react/src/custom-fetch';
 import { useTwoStepConfirm } from '@/lib/two-step-confirm';
+import { AvailabilityCard } from '@/components/availability-card';
 
 type TelegramStatus =
   | { configured: false; running: false; reason: string }
@@ -149,6 +150,7 @@ export function IntegrationsPanel({ onClose, onNotice }: { onClose: () => void; 
         </header>
 
         <div className="min-h-0 flex-1 space-y-7 overflow-y-auto px-5 py-6 sm:px-7">
+          <AvailabilityCard />
           {error && <p className="rounded-[12px] bg-[hsl(var(--destructive)/0.1)] px-3 py-2 text-[12px] text-[hsl(var(--destructive))]">{error}</p>}
 
           <div className="space-y-3">
