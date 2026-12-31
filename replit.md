@@ -4,8 +4,8 @@ Jarvis is Faiz's mobile-first personal assistant for bilingual chat, browser voi
 
 ## Run & Operate
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
-- `pnpm --filter @workspace/jarvis-assistant run dev` — run the Jarvis web app
+- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5001)
+- `pnpm --filter @workspace/jarvis-assistant run dev` — run the Jarvis web app (port 5000)
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec

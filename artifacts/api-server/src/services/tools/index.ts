@@ -10,6 +10,7 @@ import { documentTools } from "./document-tools";
 import { documentAiTools } from "./document-ai-tools";
 import { isTelegramNotifyConfigured, telegramNotifyTool } from "./telegram-notify";
 import { googleTools, isGoogleConfigured } from "./google-tools";
+import { browserTools } from "../browser/tools";
 
 export const DEVELOPMENT_APPROVAL_TEST_ENABLED =
   process.env.JARVIS_DEVELOPMENT_APPROVAL_TEST === "1";
@@ -29,6 +30,7 @@ export function createToolRegistry(): ToolRegistry {
   for (const tool of operationalTools) registry.register(tool);
   for (const tool of documentTools) registry.register(tool);
   for (const tool of documentAiTools) registry.register(tool);
+  for (const tool of browserTools) registry.register(tool);
   // Offered only when the Telegram bot is configured.
   if (isTelegramNotifyConfigured()) {
     registry.register(telegramNotifyTool);

@@ -53,5 +53,11 @@ Thumbs.db
 .cache/
 .local/
 
+# Local scratch files; do not include these when sharing the project
+/artifacts/jarvis-sandbox/
+/py.cmd
+/pymod.cmd
+/py_script.py
+
 # OCR language data downloaded by tesseract.js (large; cached outside the repo by default)
 *.traineddata

@@ -1,5 +1,4 @@
 import path from 'path';
-import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 
@@ -17,7 +16,6 @@ const basePath = process.env.BASE_PATH || '/';
 export default defineConfig({
   base: basePath,
   plugins: [
-    react(),
     tailwindcss(),
     runtimeErrorOverlay(),
     ...(process.env.NODE_ENV !== 'production' &&
@@ -34,6 +32,7 @@ export default defineConfig({
         ]
       : []),
   ],
+  esbuild: { jsx: 'automatic' },
   resolve: {
     alias: {
       '@': path.resolve(import.meta.dirname, 'src'),

@@ -104,6 +104,8 @@ async function buildAll() {
       "zeromq",
       "zeromq-prebuilt",
       "playwright",
+      "selenium-webdriver",
+      "selenium-webdriver/*",
       "puppeteer",
       "puppeteer-core",
       "electron",

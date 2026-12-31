@@ -38,6 +38,8 @@ import { customFetch } from '../../../lib/api-client-react/src/custom-fetch';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { fileToBase64, RecordsSection, type RecordSection } from '@/components/memory-records';
 import { IntegrationsPanel } from '@/components/integrations-panel';
+import { BrowserPanel } from '@/components/browser-panel';
+import { Globe } from 'lucide-react';
 import { HudCore } from '@/components/hud-core';
 import { useTwoStepConfirm } from '@/lib/two-step-confirm';
 import { Archive, ArchiveRestore, FileText, Loader2, Menu, Paperclip, Plug } from 'lucide-react';
@@ -69,6 +71,29 @@ type ChatMessage = {
   content: string;
   timestamp: string;
 };
+
+function renderAssistantMessage(content: string): React.ReactNode[] {
+  const screenshotPattern = /!\[([^\]]{0,120})\]\((\/api\/browser\/sessions\/[0-9a-f-]{36}\/screenshot)\)/gi;
+  const rendered: React.ReactNode[] = [];
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = screenshotPattern.exec(content)) !== null) {
+    if (match.index > cursor) rendered.push(<span key={`text-${cursor}`}>{content.slice(cursor, match.index)}</span>);
+    rendered.push(
+      <img
+        key={`screenshot-${match.index}`}
+        src={match[2]}
+        alt={match[1] || 'Jarvis browser screenshot'}
+        className="my-2 max-h-[70vh] max-w-full rounded-xl border border-[hsl(var(--border))] object-contain"
+        loading="lazy"
+        referrerPolicy="no-referrer"
+      />,
+    );
+    cursor = screenshotPattern.lastIndex;
+  }
+  if (cursor < content.length || rendered.length === 0) rendered.push(<span key={`text-${cursor}`}>{content.slice(cursor)}</span>);
+  return rendered;
+}
 
 type ConversationSummary = {
   id: string;
@@ -358,7 +383,7 @@ function MessageBubble({
               : 'hud-bubble-assistant rounded-tl-[4px] text-[hsl(var(--foreground))]'
           }`}
         >
-          <p className="whitespace-pre-wrap">{message.content}</p>
+          <div className="whitespace-pre-wrap">{isUser ? message.content : renderAssistantMessage(message.content)}</div>
         </div>
         <div
           className={`mt-1.5 flex items-center gap-2 font-mono text-[9px] uppercase tracking-[0.13em] text-[hsl(var(--muted-foreground))] ${
@@ -920,6 +945,7 @@ function Home() {
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [integrationsOpen, setIntegrationsOpen] = useState(false);
+  const [browserOpen, setBrowserOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { armed: chatArmed, confirm: confirmChatDelete } = useTwoStepConfirm();
   const [approvalBusy, setApprovalBusy] = useState(false);
@@ -1607,6 +1633,9 @@ function Home() {
               <Plug size={14} className="text-[hsl(var(--sidebar-primary))]" />
               Tools &amp; integrations
             </button>
+            <button type="button" onClick={() => { setSidebarOpen(false); setBrowserOpen(true); }} className="flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2.5 text-left text-[12px] font-semibold transition-colors hover:bg-[hsl(var(--sidebar-accent))]">
+              <Globe size={14} className="text-[hsl(var(--sidebar-primary))]" /> Browser dashboard
+            </button>
           </div>
 
           <div className="mt-7 min-h-0 flex-1">
@@ -1727,6 +1756,9 @@ function Home() {
               >
                 <Brain size={13} />
                 <span className="hidden sm:inline">memory</span>
+              </button>
+              <button type="button" onClick={() => setBrowserOpen(true)} aria-label="Open browser dashboard" className="hidden items-center gap-1.5 rounded-full border border-[hsl(var(--border))] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.1em] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--muted))] sm:flex">
+                <Globe size={13} /> browser
               </button>
               <button
                 type="button"
@@ -2038,6 +2070,7 @@ function Home() {
       </div>
       {memoryOpen && <MemoryPanel onClose={() => setMemoryOpen(false)} onNotice={setNotice} />}
       {integrationsOpen && <IntegrationsPanel onClose={() => setIntegrationsOpen(false)} onNotice={setNotice} />}
+      {browserOpen && <BrowserPanel onClose={() => setBrowserOpen(false)} />}
     </div>
   );
 }

@@ -6,6 +6,7 @@ import conversationRouter from "./conversations";
 import runsRouter from "./runs";
 import recordsRouter from "./records";
 import integrationsRouter, { googleCallbackRouter } from "./integrations";
+import browserRouter from "./browser";
 
 const publicRouter: IRouter = Router();
 publicRouter.use(healthRouter);
@@ -18,6 +19,7 @@ protectedRouter.use(memoryRouter);
 protectedRouter.use(runsRouter);
 protectedRouter.use(recordsRouter);
 protectedRouter.use(integrationsRouter);
+protectedRouter.use(browserRouter);
 protectedRouter.use("/conversations", conversationRouter);
 
 export { publicRouter as publicApiRouter, protectedRouter as protectedApiRouter };
