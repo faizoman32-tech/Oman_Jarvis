@@ -4,4 +4,4 @@ The Pages workflow builds and publishes the Jarvis web interface from `main` usi
 
 GitHub Pages serves the static interface. The API, database and browser automation require a separate running host. The Pages build displays a preview notice and disables chat submission.
 
-The Pages build succeeded locally. The GitHub Actions deployment result is available in the repository's Actions tab. If Pages cannot be enabled by the workflow, select GitHub Actions under Settings → Pages.
+The Pages build succeeded locally and on GitHub. The first workflow failed at automatic Pages enablement because the default token cannot enable Pages. The workflow now deploys directly. Select GitHub Actions under Settings → Pages if GitHub reports that Pages is disabled. Deployment results appear in the Actions tab.

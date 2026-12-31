@@ -29,9 +29,6 @@ jobs:
         env:
           BASE_PATH: /Oman_Jarvis/
           VITE_JARVIS_PAGES: '1'
-      - uses: actions/configure-pages@v5
-        with:
-          enablement: true
       - uses: actions/upload-pages-artifact@v3
         with:
           path: artifacts/jarvis-assistant/dist/public
