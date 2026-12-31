@@ -1,3 +1,4 @@
+import { readReplyStyle } from "../reply-style";
 import { readBylaws } from "../bylaws";
 import type { AIProvider } from "./provider";
 import type { AssistantProviderMessage, ProviderToolCall, ProviderToolDefinition } from "./types";
@@ -433,11 +434,13 @@ export async function runAssistant(
     input.activity.record("memory_failed");
   }
   const bylaws = await readBylaws();
+  const replyStyle = await readReplyStyle().catch(() => "");
   const connectedIntegrations = input.integrations.listConnected();
   const systemPrompt =
     (connectedIntegrations.length > 0
       ? `${SYSTEM_PROMPT} Connected integrations: ${connectedIntegrations.join(", ")}.`
       : SYSTEM_PROMPT) + languageInstruction(input.language) +
+    (replyStyle ? "\nUser reply style preferences and examples:\n" + replyStyle + "\nApply these to wording when relevant, within applicable safety and platform limits." : "") +
     (bylaws ? ` Oman\x27s active Bylaws (user preferences):\n${bylaws}\nFollow these within applicable safety and platform limits. Explain conflicts and never silently change or ignore Bylaws.` : "");
   const messages = buildProviderMessages(
     systemPrompt,
