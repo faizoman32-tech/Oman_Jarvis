@@ -1,3 +1,5 @@
+import { parseReminder, defaultTimeZone } from "../reminder-time";
+import { reminderStore } from "../reminders";
 import { isTranscriptionConfigured, transcribeVoice } from "../speech";
 import { jobSearchQuery, searchJobs } from "../job-search";
 import { and, eq, sql } from "drizzle-orm";
@@ -309,7 +311,7 @@ export class TelegramBot {
       }
       counted = true;
       if (!isTranscriptionConfigured()) {
-        await client.sendMessage(chatId, "Voice transcription is not configured. Set GROQ_API_KEY on the Jarvis server, or send a text message.");
+        await client.sendMessage(chatId, "Voice transcription is not configured. Run scripts/voice/setup.ps1 on the Jarvis server, or send a text message.");
         return;
       }
       try {
@@ -343,13 +345,38 @@ export class TelegramBot {
       return;
     }
 
+    if (/^(?:remind me\b|\/remind(?:\s|$))/i.test(text)) {
+      const parsed = parseReminder(text);
+      if (!parsed) {
+        await client.sendMessage(chatId, "Please give a time, for example: Remind me to shower at 10 am. Add daily or tomorrow if needed.");
+        return;
+      }
+      const task = parsed.task.replace(/^to\s+/i, "");
+      const item = await reminderStore.add("Hey Oman, it’s time to " + task.replace(/[.!?]+$/, "") + ".", parsed.dueAt, {
+        repeat: parsed.repeat, timeZone: parsed.timeZone, personalized: true,
+      });
+      const when = new Intl.DateTimeFormat("en-GB", { timeZone: parsed.timeZone, dateStyle: "medium", timeStyle: "short" }).format(new Date(item.dueAt));
+      await client.sendMessage(chatId, "Reminder set for " + when + " (" + parsed.timeZone + ")" + (parsed.repeat ? " daily" : "") + ".\nID: " + item.id);
+      return;
+    }
+    if (text === "/reminders") {
+      const items = (await reminderStore.list()).filter(item => item.state === "pending");
+      await client.sendMessage(chatId, items.length ? items.map(item =>
+        item.id + " · " + new Intl.DateTimeFormat("en-GB", { timeZone: item.timeZone || defaultTimeZone(), dateStyle: "medium", timeStyle: "short" }).format(new Date(item.dueAt)) +
+        (item.repeat ? " daily" : "") + "\n" + item.text
+      ).join("\n\n") : "No pending reminders.");
+      return;
+    }
+    const cancel = /^\/cancelreminder\s+([0-9a-f-]{36})$/i.exec(text);
+    if (cancel) {
+      const removed = await reminderStore.remove(cancel[1]!);
+      await client.sendMessage(chatId, removed ? "Reminder cancelled." : "Reminder not found.");
+      return;
+    }
     const jobQuery = jobSearchQuery(text);
     if (jobQuery) {
       await client.sendTyping(chatId).catch(() => undefined);
       const reply = await searchJobs(jobQuery);
-      const conversationId = await this.conversationFor(chatId, text);
-      await this.saveMessage(conversationId, "user", text);
-      await this.saveMessage(conversationId, "assistant", reply);
       await client.sendMessage(chatId, reply);
       return;
     }

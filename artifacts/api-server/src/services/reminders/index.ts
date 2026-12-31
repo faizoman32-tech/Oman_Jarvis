@@ -1,3 +1,4 @@
+import { nextDaily, defaultTimeZone } from "../reminder-time";
 import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -9,6 +10,9 @@ export type Reminder = {
   dueAt: string;
   state: "pending" | "sent" | "failed";
   detail?: string;
+  repeat?: "daily";
+  timeZone?: string;
+  personalized?: boolean;
 };
 
 export function createReminderStore(file = resolve(process.env.JARVIS_REMINDERS_FILE || ".jarvis/reminders.json")) {
@@ -36,10 +40,10 @@ export function createReminderStore(file = resolve(process.env.JARVIS_REMINDERS_
   }
   return {
     list: () => serial(read),
-    add: (text: string, dueAt: string) => serial(async () => {
+    add: (text: string, dueAt: string, options: { repeat?: "daily"; timeZone?: string; personalized?: boolean } = {}) => serial(async () => {
       const items = await read();
       if (items.length >= 500) throw new Error("Reminder limit reached.");
-      const item: Reminder = { id: randomUUID(), text, dueAt, state: "pending" };
+      const item: Reminder = { id: randomUUID(), text, dueAt, state: "pending", ...options };
       items.push(item);
       await write(items);
       return item;
@@ -63,9 +67,15 @@ export function createReminderStore(file = resolve(process.env.JARVIS_REMINDERS_
         item.detail = "Delivery was interrupted.";
         await write(items);
         try {
-          const result = await notify("Jarvis reminder: " + item.text);
+          const result = await notify(item.personalized ? item.text : "Jarvis reminder: " + item.text);
           item.state = result.delivered > 0 ? "sent" : "failed";
           item.detail = result.failed ? "Some Telegram deliveries failed." : undefined;
+          if (item.repeat === "daily" && result.delivered > 0) {
+            let next = new Date(item.dueAt);
+            do { next = nextDaily(next, item.timeZone || defaultTimeZone()); } while (next.getTime() <= Date.now());
+            item.dueAt = next.toISOString();
+            item.state = "pending";
+          }
         } catch {
           item.detail = "Telegram delivery failed.";
         }
