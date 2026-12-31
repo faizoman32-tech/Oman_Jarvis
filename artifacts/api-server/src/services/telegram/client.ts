@@ -12,6 +12,7 @@ export type TelegramMessage = {
   chat: TelegramChat;
   date: number;
   text?: string;
+  voice?: { file_id: string; file_size?: number; duration: number };
 };
 export type TelegramCallbackQuery = {
   id: string;
@@ -80,6 +81,30 @@ export class TelegramClient {
   /** Confirms the token works and returns the bot's own account. */
   getMe(signal?: AbortSignal): Promise<TelegramUser> {
     return this.call<TelegramUser>("getMe", {}, signal);
+  }
+
+  /** Downloads a voice note through Telegram without exposing its token to callers. */
+  async downloadVoice(fileId: string): Promise<Uint8Array> {
+    const file = await this.call<{ file_path?: string; file_size?: number }>("getFile", { file_id: fileId });
+    if (!file.file_path || (file.file_size ?? 0) > 20 * 1024 * 1024) throw new TelegramApiError(400, "Voice file is unavailable or too large.");
+    const url = this.base.replace(/\/bot([^/]+)$/, "/file/bot$1") + "/" + file.file_path;
+    try {
+      const response = await this.fetchImpl(url, { signal: AbortSignal.timeout(30000) });
+      if (!response.ok || !response.body) throw new Error();
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      while (true) {
+        const part = await reader.read();
+        if (part.done) break;
+        size += part.value.length;
+        if (size > 20 * 1024 * 1024) { await reader.cancel(); throw new Error(); }
+        chunks.push(part.value);
+      }
+      return Buffer.concat(chunks);
+    } catch {
+      throw new TelegramApiError(0, "Could not download the voice note.");
+    }
   }
 
   getUpdates(offset: number | undefined, timeoutSeconds: number, signal?: AbortSignal): Promise<TelegramUpdate[]> {

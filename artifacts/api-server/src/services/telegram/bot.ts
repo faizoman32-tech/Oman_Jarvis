@@ -1,3 +1,5 @@
+import { isTranscriptionConfigured, transcribeVoice } from "../speech";
+import { jobSearchQuery, searchJobs } from "../job-search";
 import { and, eq, sql } from "drizzle-orm";
 import { channelLinksTable, conversationsTable, db, messagesTable } from "@workspace/db";
 import {
@@ -73,6 +75,7 @@ const HELP = [
   "/new - start a new conversation",
   "/help - show this message",
   "/status - show Jarvis availability",
+  "/jobs [job title and city] - search current job listings", "Send a voice note for transcription when configured.",
   "",
   "Actions that need your approval come with Approve and Reject buttons.",
 ].join("\n");
@@ -293,10 +296,30 @@ export class TelegramBot {
     }
     const chatId = message.chat.id;
     const client = this.options.client;
-    const text = sanitizeConversationText(message.text ?? "");
-    if (!message.text) {
+    let text = sanitizeConversationText(message.text ?? "");
+    if (!message.text && !message.voice) {
       await client.sendMessage(chatId, "I can only read text messages here for now.");
       return;
+    }
+    let counted = false;
+    if (message.voice) {
+      if (this.overLimit(message.from?.id ?? 0)) {
+        await client.sendMessage(chatId, "That's a lot of messages in a minute. Please wait a moment.");
+        return;
+      }
+      counted = true;
+      if (!isTranscriptionConfigured()) {
+        await client.sendMessage(chatId, "Voice transcription is not configured. Set GROQ_API_KEY on the Jarvis server, or send a text message.");
+        return;
+      }
+      try {
+        await client.sendTyping(chatId).catch(() => undefined);
+        text = sanitizeConversationText(await transcribeVoice(await client.downloadVoice(message.voice.file_id)));
+        await client.sendMessage(chatId, "Voice transcript: " + text);
+      } catch {
+        await client.sendMessage(chatId, "I could not transcribe that voice note. Please try again or send text.");
+        return;
+      }
     }
     if (text === "/start" || text === "/help") {
       await client.sendMessage(chatId, HELP);
@@ -315,8 +338,19 @@ export class TelegramBot {
       await client.sendMessage(chatId, `Please send a message under ${MAX_MESSAGE_LENGTH} characters.`);
       return;
     }
-    if (this.overLimit(message.from?.id ?? 0)) {
+    if (!counted && this.overLimit(message.from?.id ?? 0)) {
       await client.sendMessage(chatId, "That's a lot of messages in a minute. Please wait a moment.");
+      return;
+    }
+
+    const jobQuery = jobSearchQuery(text);
+    if (jobQuery) {
+      await client.sendTyping(chatId).catch(() => undefined);
+      const reply = await searchJobs(jobQuery);
+      const conversationId = await this.conversationFor(chatId, text);
+      await this.saveMessage(conversationId, "user", text);
+      await this.saveMessage(conversationId, "assistant", reply);
+      await client.sendMessage(chatId, reply);
       return;
     }
 
