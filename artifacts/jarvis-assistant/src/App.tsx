@@ -37,6 +37,7 @@ import {
 import { customFetch } from '../../../lib/api-client-react/src/custom-fetch';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { fileToBase64, RecordsSection, type RecordSection } from '@/components/memory-records';
+import { BylawsPanel } from '@/components/bylaws-panel';
 import { IntegrationsPanel } from '@/components/integrations-panel';
 import { BrowserPanel } from '@/components/browser-panel';
 import { Globe } from 'lucide-react';
@@ -945,6 +946,7 @@ function Home() {
   const [assistantStatus, setAssistantStatus] = useState<AssistantStatus>('online');
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [bylawsOpen, setBylawsOpen] = useState(false);
   const [integrationsOpen, setIntegrationsOpen] = useState(false);
   const [browserOpen, setBrowserOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -1617,7 +1619,8 @@ function Home() {
                 Your private command centre for the workday.
               </p>
             </div>
-            <button
+            <button type="button" onClick={() => { setSidebarOpen(false); setBylawsOpen(true); }} className="mt-2 flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2.5 text-left text-[12px] font-semibold hover:bg-[hsl(var(--sidebar-accent))]"><FileText size={14} /> Bylaws</button>
+<button
               type="button"
               onClick={() => { setSidebarOpen(false); setMemoryOpen(true); }}
               className="mt-2 flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2.5 text-left text-[12px] font-semibold transition-colors hover:bg-[hsl(var(--sidebar-accent))]"
@@ -1750,7 +1753,8 @@ function Home() {
                   </button>
                 ))}
               </div>
-              <button
+              <button type="button" onClick={() => setBylawsOpen(true)} className="rounded-full border border-[hsl(var(--border))] px-3 py-2 text-[10px] font-bold uppercase">Bylaws</button>
+<button
                 type="button"
                 onClick={() => setMemoryOpen(true)}
                 className="hidden items-center gap-1.5 rounded-full border border-[hsl(var(--border))] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.1em] text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] sm:flex"
@@ -2073,6 +2077,7 @@ function Home() {
         </main>
       </div>
       {memoryOpen && <MemoryPanel onClose={() => setMemoryOpen(false)} onNotice={setNotice} />}
+      {bylawsOpen && <BylawsPanel onClose={() => setBylawsOpen(false)} />}
       {integrationsOpen && <IntegrationsPanel onClose={() => setIntegrationsOpen(false)} onNotice={setNotice} />}
       {browserOpen && <BrowserPanel onClose={() => setBrowserOpen(false)} />}
     </div>

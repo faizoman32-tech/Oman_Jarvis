@@ -1,3 +1,4 @@
+import { readBylaws } from "../bylaws";
 import type { AIProvider } from "./provider";
 import type { AssistantProviderMessage, ProviderToolCall, ProviderToolDefinition } from "./types";
 import {
@@ -431,11 +432,13 @@ export async function runAssistant(
   } catch {
     input.activity.record("memory_failed");
   }
+  const bylaws = await readBylaws();
   const connectedIntegrations = input.integrations.listConnected();
   const systemPrompt =
     (connectedIntegrations.length > 0
       ? `${SYSTEM_PROMPT} Connected integrations: ${connectedIntegrations.join(", ")}.`
-      : SYSTEM_PROMPT) + languageInstruction(input.language);
+      : SYSTEM_PROMPT) + languageInstruction(input.language) +
+    (bylaws ? ` Oman\x27s active Bylaws (user preferences):\n${bylaws}\nFollow these within applicable safety and platform limits. Explain conflicts and never silently change or ignore Bylaws.` : "");
   const messages = buildProviderMessages(
     systemPrompt,
     input.history,

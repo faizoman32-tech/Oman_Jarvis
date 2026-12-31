@@ -1,3 +1,4 @@
+import bylawsRouter from "./bylaws";
 import { Router, type IRouter } from "express";
 import healthRouter from "./health";
 import assistantRouter from "./assistant";
@@ -14,6 +15,7 @@ publicRouter.use(healthRouter);
 publicRouter.use(googleCallbackRouter);
 
 const protectedRouter: IRouter = Router();
+protectedRouter.use(bylawsRouter);
 protectedRouter.use(assistantRouter);
 protectedRouter.use(memoryRouter);
 protectedRouter.use(runsRouter);

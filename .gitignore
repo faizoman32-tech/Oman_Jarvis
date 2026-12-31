@@ -61,3 +61,5 @@ Thumbs.db
 
 # OCR language data downloaded by tesseract.js (large; cached outside the repo by default)
 *.traineddata
+
+.jarvis/

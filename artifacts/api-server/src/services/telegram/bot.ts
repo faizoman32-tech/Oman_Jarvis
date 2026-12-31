@@ -72,6 +72,7 @@ const HELP = [
   "",
   "/new - start a new conversation",
   "/help - show this message",
+  "/status - show Jarvis availability",
   "",
   "Actions that need your approval come with Approve and Reject buttons.",
 ].join("\n");
@@ -299,6 +300,10 @@ export class TelegramBot {
     }
     if (text === "/start" || text === "/help") {
       await client.sendMessage(chatId, HELP);
+      return;
+    }
+    if (text === "/status") {
+      await client.sendMessage(chatId, "Jarvis is online. Telegram is connected.");
       return;
     }
     if (text === "/new") {
