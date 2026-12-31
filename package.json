@@ -11,7 +11,8 @@
     "pm:restart": "pnpm run pm:start",
     "pm:stop": "pm2 stop jarvis-api jarvis-web",
     "pm:status": "pm2 status",
-    "pm:logs": "pm2 logs jarvis-api --lines 80"
+    "pm:logs": "pm2 logs jarvis-api --lines 80",
+    "pm:startup": "powershell -NoProfile -File scripts/pm2/install-startup.ps1"
   },
   "private": true,
   "dependencies": {
