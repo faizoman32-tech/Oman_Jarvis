@@ -13,7 +13,10 @@ cache.mkdir(parents=True, exist_ok=True)
 audio = sys.stdin.buffer.read(20 * 1024 * 1024 + 1)
 if not audio or len(audio) > 20 * 1024 * 1024:
     raise ValueError("Invalid voice note size")
-with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as file:
+format_name = sys.argv[1] if len(sys.argv) > 1 else "ogg"
+if format_name not in ("ogg", "mp3", "m4a", "wav", "webm"):
+    raise ValueError("Unsupported audio format")
+with tempfile.NamedTemporaryFile(suffix="." + format_name, delete=False) as file:
     file.write(audio)
     name = file.name
 try:

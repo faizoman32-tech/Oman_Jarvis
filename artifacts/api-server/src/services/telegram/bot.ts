@@ -1,6 +1,7 @@
+import { addReplyStyleRule, readReplyStyle } from "../reply-style";
 import { parseReminder, defaultTimeZone } from "../reminder-time";
 import { reminderStore } from "../reminders";
-import { isTranscriptionConfigured, transcribeVoice } from "../speech";
+import { isTranscriptionConfigured, transcribeVoice, type VoiceFormat } from "../speech";
 import { jobSearchQuery, searchJobs } from "../job-search";
 import { and, eq, sql } from "drizzle-orm";
 import { channelLinksTable, conversationsTable, db, messagesTable } from "@workspace/db";
@@ -81,6 +82,14 @@ const HELP = [
   "",
   "Actions that need your approval come with Approve and Reject buttons.",
 ].join("\n");
+
+function audioFormat(mime?: string, name?: string): VoiceFormat {
+  if (mime === "audio/mpeg" || /\.mp3$/i.test(name ?? "")) return "mp3";
+  if (mime === "audio/mp4" || /\.(?:m4a|mp4)$/i.test(name ?? "")) return "m4a";
+  if (mime === "audio/wav" || /\.wav$/i.test(name ?? "")) return "wav";
+  if (mime === "audio/webm" || /\.webm$/i.test(name ?? "")) return "webm";
+  return "ogg";
+}
 
 function safeFailureMessage(error: unknown): string {
   if (error instanceof ProviderError || error instanceof AssistantServiceError) return error.message;
@@ -203,7 +212,7 @@ export class TelegramBot {
       // Shows what arrived without logging any message text.
       this.options.log.info({
         updateId: update.update_id,
-        kind: update.message ? "message" : update.callback_query ? "button" : "other",
+        kind: update.message?.voice ? "voice" : update.message?.audio ? "audio" : update.message ? "message" : update.callback_query ? "button" : "other",
         chatType: update.message?.chat.type ?? update.callback_query?.message?.chat.type ?? null,
         fromAllowedUser: this.options.allowedUserIds.has(update.message?.from?.id ?? update.callback_query?.from.id ?? -1),
       }, "Telegram update received");
@@ -299,12 +308,13 @@ export class TelegramBot {
     const chatId = message.chat.id;
     const client = this.options.client;
     let text = sanitizeConversationText(message.text ?? "");
-    if (!message.text && !message.voice) {
+    if (!message.text && !message.voice && !message.audio) {
       await client.sendMessage(chatId, "I can only read text messages here for now.");
       return;
     }
     let counted = false;
-    if (message.voice) {
+    const audioNote = message.voice ?? message.audio;
+    if (audioNote) {
       if (this.overLimit(message.from?.id ?? 0)) {
         await client.sendMessage(chatId, "That's a lot of messages in a minute. Please wait a moment.");
         return;
@@ -314,11 +324,16 @@ export class TelegramBot {
         await client.sendMessage(chatId, "Voice transcription is not configured. Run scripts/voice/setup.ps1 on the Jarvis server, or send a text message.");
         return;
       }
+      let stage = "download";
       try {
         await client.sendTyping(chatId).catch(() => undefined);
-        text = sanitizeConversationText(await transcribeVoice(await client.downloadVoice(message.voice.file_id)));
+        const audio = await client.downloadVoice(audioNote.file_id);
+        stage = "transcription";
+        const format: VoiceFormat = message.audio ? audioFormat(message.audio.mime_type, message.audio.file_name) : "ogg";
+        text = sanitizeConversationText(await transcribeVoice(audio, format));
         await client.sendMessage(chatId, "Voice transcript: " + text);
-      } catch {
+      } catch (error) {
+        this.options.log.warn({ updateId, stage, errorName: error instanceof Error ? error.name : "unknown" }, "Telegram audio processing failed");
         await client.sendMessage(chatId, "I could not transcribe that voice note. Please try again or send text.");
         return;
       }
@@ -342,6 +357,31 @@ export class TelegramBot {
     }
     if (!counted && this.overLimit(message.from?.id ?? 0)) {
       await client.sendMessage(chatId, "That's a lot of messages in a minute. Please wait a moment.");
+      return;
+    }
+
+    if (/^\/style(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const argument = text.replace(/^\/style(?:@\w+)?\s*/i, "").trim();
+      if (!argument) {
+        try {
+          const style = await readReplyStyle();
+          await client.sendMessage(chatId, (style || "No reply preferences saved.") + "\n\nAdd a rule with /style add your rule here.");
+        } catch {
+          await client.sendMessage(chatId, "I could not read the reply style file.");
+        }
+        return;
+      }
+      const rule = /^add\s+([\s\S]+)$/i.exec(argument)?.[1];
+      if (!rule) {
+        await client.sendMessage(chatId, "Use /style to view your preferences or /style add your rule here to save one.");
+        return;
+      }
+      try {
+        await addReplyStyleRule(rule);
+        await client.sendMessage(chatId, "Saved your reply rule. It will apply to subsequent replies.");
+      } catch (error) {
+        await client.sendMessage(chatId, error instanceof Error ? error.message : "Could not save the reply rule.");
+      }
       return;
     }
 

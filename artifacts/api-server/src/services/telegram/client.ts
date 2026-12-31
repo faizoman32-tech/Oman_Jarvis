@@ -13,6 +13,7 @@ export type TelegramMessage = {
   date: number;
   text?: string;
   voice?: { file_id: string; file_size?: number; duration: number };
+  audio?: { file_id: string; file_size?: number; duration: number; mime_type?: string; file_name?: string };
 };
 export type TelegramCallbackQuery = {
   id: string;

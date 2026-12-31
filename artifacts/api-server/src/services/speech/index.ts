@@ -33,11 +33,12 @@ export function isTranscriptionConfigured(): boolean {
   return Boolean(voiceProvider());
 }
 
-async function transcribeLocally(audio: Uint8Array): Promise<string> {
+export type VoiceFormat = "ogg" | "mp3" | "m4a" | "wav" | "webm";
+async function transcribeLocally(audio: Uint8Array, format: VoiceFormat): Promise<string> {
   const local = localVoice();
   if (!local) throw new Error("Local voice tools are not installed.");
   return new Promise((resolveText, reject) => {
-    const child = spawn(local.python, [local.script], {
+    const child = spawn(local.python, [local.script, format], {
       windowsHide: true, env: { ...process.env, PYTHONUTF8: "1" }, stdio: ["pipe", "pipe", "pipe"],
     });
     let output = "";
@@ -59,12 +60,12 @@ async function transcribeLocally(audio: Uint8Array): Promise<string> {
   });
 }
 
-export async function transcribeVoice(audio: Uint8Array): Promise<string> {
-  if (voiceProvider() === "local") return transcribeLocally(audio);
+export async function transcribeVoice(audio: Uint8Array, format: VoiceFormat = "ogg"): Promise<string> {
+  if (voiceProvider() === "local") return transcribeLocally(audio, format);
   const key = process.env.GROQ_API_KEY?.trim();
   if (voiceProvider() !== "groq" || !key) throw new Error("Voice transcription is not configured.");
   const form = new FormData();
-  form.append("file", new Blob([new Uint8Array(audio)], { type: "audio/ogg" }), "voice.ogg");
+  form.append("file", new Blob([new Uint8Array(audio)], { type: "audio/" + format }), "voice." + format);
   form.append("model", "whisper-large-v3-turbo");
   form.append("response_format", "json");
   try {
