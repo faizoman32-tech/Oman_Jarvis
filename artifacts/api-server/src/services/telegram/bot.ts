@@ -1,3 +1,4 @@
+import { getResume, saveResume } from "../resume";
 import { getTelegramLanguage, parseReplyLanguage, setTelegramLanguage } from "../telegram-language";
 import { addReplyStyleRule, readReplyStyle } from "../reply-style";
 import { parseReminder, defaultTimeZone } from "../reminder-time";
@@ -308,6 +309,22 @@ export class TelegramBot {
     }
     const chatId = message.chat.id;
     const client = this.options.client;
+    if (message.document && /^\/resume(?:@\w+)?\s*$/i.test(message.caption ?? "")) {
+      const document = message.document;
+      if (this.overLimit(message.from?.id ?? 0)) {
+        await client.sendMessage(chatId, "Please wait a moment before sending another file."); return;
+      }
+      if (!document.file_name || !/\.(pdf|doc|docx)$/i.test(document.file_name) || (document.file_size ?? 0) > 10 * 1024 * 1024) {
+        await client.sendMessage(chatId, "Send a PDF, DOC or DOCX file under 10 MB with caption /resume."); return;
+      }
+      try {
+        const saved = await saveResume(document.file_name, await client.downloadFile(document.file_id));
+        await client.sendMessage(chatId, "Saved CV: " + saved.name + ". I will ask before uploading it to a job site.");
+      } catch {
+        await client.sendMessage(chatId, "Could not save the CV. Check the file format and size, then try again.");
+      }
+      return;
+    }
     let text = sanitizeConversationText(message.text ?? "");
     if (!message.text && !message.voice && !message.audio) {
       await client.sendMessage(chatId, "I can only read text messages here for now.");
@@ -361,6 +378,11 @@ export class TelegramBot {
       return;
     }
 
+    if (/^\/resume(?:@\w+)?\s*$/i.test(text)) {
+      const resume = await getResume();
+      await client.sendMessage(chatId, resume ? "Saved CV: " + resume.name + ". Send a new CV as a document with caption /resume to replace it." : "No CV saved. Send a PDF, DOC or DOCX as a document with caption /resume.");
+      return;
+    }
     if (/^\/language(?:@\w+)?(?:\s|$)/i.test(text)) {
       const value = text.replace(/^\/language(?:@\w+)?\s*/i, "").trim();
       if (!value) {
@@ -581,4 +603,3 @@ export function telegramConfigFromEnv(env: NodeJS.ProcessEnv = process.env):
   if (ids.some((id) => !/^\d{1,15}$/.test(id))) return { enabled: false, reason: "TELEGRAM_ALLOWED_USER_IDS must be comma-separated numeric Telegram user ids." };
   return { enabled: true, token, allowedUserIds: new Set(ids.map(Number)), apiBase: env.TELEGRAM_API_BASE?.trim() || "https://api.telegram.org" };
 }
-

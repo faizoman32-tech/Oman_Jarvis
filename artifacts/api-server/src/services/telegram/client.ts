@@ -12,6 +12,8 @@ export type TelegramMessage = {
   chat: TelegramChat;
   date: number;
   text?: string;
+  caption?: string;
+  document?: { file_id: string; file_size?: number; file_name?: string; mime_type?: string };
   voice?: { file_id: string; file_size?: number; duration: number };
   audio?: { file_id: string; file_size?: number; duration: number; mime_type?: string; file_name?: string };
 };
@@ -85,7 +87,7 @@ export class TelegramClient {
   }
 
   /** Downloads a voice note through Telegram without exposing its token to callers. */
-  async downloadVoice(fileId: string): Promise<Uint8Array> {
+  async downloadFile(fileId: string): Promise<Uint8Array> {
     const file = await this.call<{ file_path?: string; file_size?: number }>("getFile", { file_id: fileId });
     if (!file.file_path || (file.file_size ?? 0) > 20 * 1024 * 1024) throw new TelegramApiError(400, "Voice file is unavailable or too large.");
     const url = this.base.replace(/\/bot([^/]+)$/, "/file/bot$1") + "/" + file.file_path;
@@ -107,6 +109,8 @@ export class TelegramClient {
       throw new TelegramApiError(0, "Could not download the voice note.");
     }
   }
+
+  async downloadVoice(fileId: string): Promise<Uint8Array> { return this.downloadFile(fileId); }
 
   getUpdates(offset: number | undefined, timeoutSeconds: number, signal?: AbortSignal): Promise<TelegramUpdate[]> {
     return this.call<TelegramUpdate[]>("getUpdates", {

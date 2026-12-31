@@ -209,7 +209,10 @@ function cleanLabel(value: string): string {
   return value.replace(/\s+/g, " ").trim().slice(0, MAX_LABEL) || "unnamed control";
 }
 
-function labelFromElement(element: WebElement): Promise<string> {
+async function labelFromElement(element: WebElement): Promise<string> {
+  if ((await element.getTagName()).toLowerCase() === "select") {
+    return cleanLabel((await element.getAttribute("aria-label")) || (await element.getAttribute("name")) || "unnamed control");
+  }
   return Promise.all([element.getText(), element.getAttribute("aria-label"), element.getAttribute("name"), element.getAttribute("value")])
     .then((parts) => cleanLabel(parts.find((part) => part?.trim()) ?? "unnamed control"));
 }
@@ -269,19 +272,19 @@ export class BrowserAutomationService {
     return { sessionId: session.id, engine: session.engine, url: await session.driver.getCurrentUrl(), title: await session.driver.getTitle(), mobile: session.mobile };
   }
 
-  async read(ownerKey: string, sessionId: string): Promise<{ session: BrowserSessionView; text: string; controls: Array<{ selector: string; label: string; tag: string }> }> {
+  async read(ownerKey: string, sessionId: string): Promise<{ session: BrowserSessionView; text: string; controls: Array<{ selector: string; label: string; tag: string; options?: string[] }> }> {
     const session = await this.session(ownerKey, sessionId);
     const current = await session.driver.getCurrentUrl();
     await assertPublicWebAddress(current);
     const text = await session.driver.executeScript(() => document.body?.innerText ?? "");
     const controls = await session.driver.executeScript(`return (() => {
-      const elements = Array.from(document.querySelectorAll("a, button, input, textarea, [role=button], [contenteditable=true]"));
+      const elements = Array.from(document.querySelectorAll("a, button, input, textarea, select, [role=button], [contenteditable=true]"));
       return elements.filter((element) => {
         const rect = element.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0;
       }).slice(0, 80).map((element) => {
         const tag = element.tagName.toLowerCase();
-        const label = [element.innerText, element.getAttribute("aria-label"), element.getAttribute("name"), element.getAttribute("value")]
+        const label = (tag === "select" ? [element.getAttribute("aria-label"), element.getAttribute("name")] : [element.innerText, element.getAttribute("aria-label"), element.getAttribute("name"), element.getAttribute("value")])
           .find((value) => value?.trim()) ?? "unnamed control";
         const path = [];
         let node = element;
@@ -292,9 +295,9 @@ export class BrowserAutomationService {
           path.unshift(node.tagName.toLowerCase() + ":nth-child(" + index + ")");
           node = parent;
         }
-        return { selector: "html > " + path.join(" > "), label: label.replace(/\\s+/g, " ").trim().slice(0, 120), tag };
+        return { selector: "html > " + path.join(" > "), label: label.replace(/\\s+/g, " ").trim().slice(0, 120), tag, ...(tag === "select" ? { options: Array.from(element.options).slice(0, 40).map(option => option.textContent.trim().slice(0, 120)) } : {}) };
       });
-    })();`) as Array<{ selector: string; label: string; tag: string }>;
+    })();`) as Array<{ selector: string; label: string; tag: string; options?: string[] }>;
     return { session: await this.view(session), text: String(text).replace(/\u0000/g, "").slice(0, MAX_PAGE_TEXT), controls: controls.filter((control) => control.selector.length <= 300) };
   }
 
@@ -342,6 +345,39 @@ export class BrowserAutomationService {
     await element.clear().catch(() => undefined);
     await element.sendKeys(input.text);
     return { session: await this.view(session), label: cleanLabel(input.label), characterCount: input.text.length };
+  }
+
+  private async formControl(ownerKey: string, input: BrowserTargetInput) {
+    const session = await this.session(ownerKey, input.sessionId);
+    const current = await session.driver.getCurrentUrl();
+    await assertPublicWebAddress(current);
+    if (normalizeComparableUrl(current) !== normalizeComparableUrl(input.expectedUrl)) throw browserFailure("The page changed. Read it again before continuing.");
+    await requireNoLoginChallenge(session.driver);
+    const elements = await session.driver.findElements(By.css(input.selector));
+    if (elements.length !== 1) throw browserFailure("Could not identify one exact form control.");
+    const element = elements[0]!;
+    if (await labelFromElement(element) !== cleanLabel(input.label)) throw browserFailure("The control label changed. Read the page again.");
+    return { session, element };
+  }
+
+  async selectOption(ownerKey: string, input: BrowserTargetInput & { option: string }) {
+    const { session, element } = await this.formControl(ownerKey, input);
+    if ((await element.getTagName()).toLowerCase() !== "select") throw browserFailure("The control is not a dropdown.");
+    const options = await element.findElements(By.css("option"));
+    const matches: WebElement[] = [];
+    for (const option of options) if (cleanLabel(await option.getText()) === cleanLabel(input.option)) matches.push(option);
+    if (matches.length !== 1 || !await matches[0]!.isEnabled()) throw browserFailure("The requested option is unavailable or ambiguous.");
+    await matches[0]!.click();
+    return { session: await this.view(session), selected: input.option };
+  }
+
+  async uploadResume(ownerKey: string, input: BrowserTargetInput, filePath: string) {
+    const { session, element } = await this.formControl(ownerKey, input);
+    if ((await element.getTagName()).toLowerCase() !== "input" || (await element.getAttribute("type") ?? "").toLowerCase() !== "file") {
+      throw browserFailure("The control is not a file upload field.");
+    }
+    await element.sendKeys(filePath);
+    return { session: await this.view(session), uploaded: true };
   }
 
   async screenshot(ownerKey: string, sessionId: string): Promise<{ session: BrowserSessionView; imageUrl: string }> {

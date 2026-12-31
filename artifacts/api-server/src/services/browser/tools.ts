@@ -1,3 +1,4 @@
+import { getResume } from "../resume";
 import type { AssistantTool, ToolExecutionContext } from "../tools/types";
 import { ToolHandlerError } from "../tools/types";
 import {
@@ -219,4 +220,74 @@ export const browserFillApplicationTool: AssistantTool<ApplicationFillInput> = {
   },
 };
 
-export const browserTools = [browserOpenTool, browserReadTool, browserScreenshotTool, browserClickTool, browserTypeTool, browserFillApplicationTool, browserCloseTool] as const;
+export const resumeInfoTool: AssistantTool<Record<string, never>> = {
+  name: "resume_info",
+  description: "Check the name and version of the user's saved CV for a requested job application. Does not read its contents.",
+  inputSchema: {
+    description: "No arguments.",
+    jsonSchema: { type: "object", properties: {}, additionalProperties: false },
+    parse(input) { record(input, []); return {}; },
+  },
+  permission: "safe",
+  async execute(_input, context) {
+    owner(context);
+    const resume = await getResume();
+    return resume ? { available: true, name: resume.name, version: resume.version, size: resume.size } : { available: false };
+  },
+};
+
+export const browserSelectOptionTool: AssistantTool<BrowserTargetInput & { option: string }> = {
+  name: "browser_select_option",
+  description: "Select one exact option in a native job application dropdown. Read the page and use the user's answer. The user approves the selection.",
+  inputSchema: {
+    description: "A dropdown and its exact option text.",
+    jsonSchema: {
+      type: "object", additionalProperties: false,
+      properties: { ...targetProperties, option: { type: "string", minLength: 1, maxLength: 120 } },
+      required: ["sessionId", "expectedUrl", "selector", "label", "option"],
+    },
+    parse(input) {
+      const value = record(input, ["sessionId", "expectedUrl", "selector", "label", "option"]);
+      if (typeof value.option !== "string" || !value.option.trim() || value.option.length > 120) throw new Error("Invalid option.");
+      return { ...parseTarget({ sessionId: value.sessionId, expectedUrl: value.expectedUrl, selector: value.selector, label: value.label }), option: value.option.trim() };
+    },
+  },
+  permission: "confirmation_required",
+  approvalPreview(input) { return { title: "Select " + input.label, summary: "On " + input.expectedUrl + ", choose " + input.option + " for " + input.label + "." }; },
+  async execute(input, context) { return browserAutomationService.selectOption(owner(context), input); },
+};
+
+type ResumeUploadInput = BrowserTargetInput & { version: string; filename: string };
+export const browserUploadResumeTool: AssistantTool<ResumeUploadInput> = {
+  name: "browser_upload_resume",
+  description: "Upload the user's saved CV to the exact job application file field. Call resume_info first and use its name and version. The user must approve the destination and file.",
+  inputSchema: {
+    description: "The file field and saved CV version.",
+    jsonSchema: {
+      type: "object", additionalProperties: false,
+      properties: { ...targetProperties, version: { type: "string", format: "uuid" }, filename: { type: "string", maxLength: 180 } },
+      required: ["sessionId", "expectedUrl", "selector", "label", "version", "filename"],
+    },
+    parse(input) {
+      const value = record(input, ["sessionId", "expectedUrl", "selector", "label", "version", "filename"]);
+      if (typeof value.filename !== "string" || !value.filename.trim() || value.filename.length > 180) throw new Error("Invalid CV name.");
+      return {
+        ...parseTarget({ sessionId: value.sessionId, expectedUrl: value.expectedUrl, selector: value.selector, label: value.label }),
+        version: sessionId(value.version), filename: value.filename,
+      };
+    },
+  },
+  permission: "confirmation_required",
+  approvalPreview(input) {
+    return { title: "Upload saved CV", summary: "Upload " + input.filename + " to " + input.label + " on " + input.expectedUrl + "." };
+  },
+  async execute(input, context) {
+    const resume = await getResume();
+    if (!resume || resume.version !== input.version || resume.name !== input.filename) {
+      throw new ToolHandlerError("execution_failed", "The saved CV changed or is unavailable. Check it again before uploading.");
+    }
+    return browserAutomationService.uploadResume(owner(context), input, resume.path);
+  },
+};
+
+export const browserTools = [browserOpenTool, browserReadTool, browserScreenshotTool, browserClickTool, browserTypeTool, browserFillApplicationTool, resumeInfoTool, browserSelectOptionTool, browserUploadResumeTool, browserCloseTool] as const;
