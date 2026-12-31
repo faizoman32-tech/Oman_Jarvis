@@ -1,29 +1,31 @@
 # Phase 13 progress
 
-Status · In progress
+Status · Local implementation complete, live integrations pending
 
-## Completed
+## Delivered
 
-- Added a Bylaws editor in the workspace and sidebar. Rules are saved by the local API and included in Jarvis replies from the web app and Telegram.
-- Added Telegram /status and updated /help. /new already starts a fresh conversation.
-- Added a persistence test for Bylaws.
+- Bylaws editor with persistent API storage and model context for web and Telegram replies.
+- Telegram /status, /help and /new commands.
+- Local IDE with project file tree, editor tabs, save controls, and Jarvis-generated edit proposals that the user can review and apply.
+- Local command panel with output and exit codes. Commands run on the API machine in the configured project folder. Interactive programs are unsupported and commands have a 60-second limit.
+- One-time Telegram reminders with persistent scheduling and delivery status.
+
+## Using the workspace
+
+Open **IDE, terminal & reminders** in the sidebar. The default project folder is .jarvis/projects/default relative to the API working directory. Set JARVIS_WORKSPACE_DIR to use an existing project folder. The command panel executes commands on the API machine.
+
+Set JARVIS_REMINDERS_FILE to change the reminder storage location. The API and Telegram bot must be running for delivery. Pending reminders become eligible when the bot is available. Failed deliveries are shown in the reminder list.
+
+Bylaws are stored in .jarvis/bylaws.json by default. Set JARVIS_BYLAWS_FILE to change the location. Bylaws guide model replies and proposals. Free-text compliance is not guaranteed, and applicable safety and platform limits still apply.
 
 ## Verification
 
-- API and assistant typechecks passed individually.
-- API and assistant production builds passed.
-- Bylaws persistence test passed.
-- The workspace-wide typecheck also encountered a Vite type mismatch in the separate mockup sandbox.
+- API and assistant typechecks and production builds passed.
+- Bylaws persistence, reminder persistence, project file operations and a local command test passed.
+- The full workspace typecheck previously reported a Vite type mismatch in the separate mockup sandbox.
 
-## Using Bylaws
+## Live dependencies and limitations
 
-Open Bylaws in the local workspace, enter rules, and save. By default the API stores them in .jarvis/bylaws.json relative to its working directory. Set JARVIS_BYLAWS_FILE to use another persistent location. The file is local to the API instance and is excluded from Git by default.
-
-Bylaws are supplied to the model as preferences. Model compliance is not guaranteed, and applicable safety and platform limits still apply. Structured checks for individual actions remain to be designed.
-
-## Remaining
-
-- Verify live Telegram replies and status on the configured instance.
-- Implement wake-up reminders and evaluate a separate calling provider for missed calls.
-- Build the terminal and IDE workspace, and integrate project editing.
-- Verify the complete workflow and record the results.
+- Live Telegram delivery and AI proposals require the configured bot and AI provider. Live delivery and provider calls were not verified in this session.
+- Telegram bots cannot place phone calls. Missed-call wake-ups require a separate calling provider, which has not been configured or implemented. Telegram messages are available as the implemented wake-up option.
+- GitHub Pages serves the static preview. The workspace, commands and reminders require the running local API.

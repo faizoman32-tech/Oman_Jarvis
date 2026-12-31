@@ -1,3 +1,5 @@
+import workspaceRouter from "./workspace";
+import remindersRouter from "./reminders";
 import bylawsRouter from "./bylaws";
 import { Router, type IRouter } from "express";
 import healthRouter from "./health";
@@ -15,6 +17,8 @@ publicRouter.use(healthRouter);
 publicRouter.use(googleCallbackRouter);
 
 const protectedRouter: IRouter = Router();
+protectedRouter.use(workspaceRouter);
+protectedRouter.use(remindersRouter);
 protectedRouter.use(bylawsRouter);
 protectedRouter.use(assistantRouter);
 protectedRouter.use(memoryRouter);

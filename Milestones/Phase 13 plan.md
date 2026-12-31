@@ -1,6 +1,6 @@
 # Phase 13 — Telegram and local assistant experience
 
-Status · Planned
+Status · Local implementation complete. See Phase 13 progress.md for live verification and calling limitations.
 
 1. Add `/status` to show Jarvis and Telegram availability.
 2. Update `/help` and `/new` for commands and fresh conversations.

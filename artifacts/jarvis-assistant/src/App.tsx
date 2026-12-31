@@ -1,3 +1,4 @@
+import { WorkspacePanel } from "@/components/workspace-panel";
 import { useEffect, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import {
@@ -946,6 +947,7 @@ function Home() {
   const [assistantStatus, setAssistantStatus] = useState<AssistantStatus>('online');
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [bylawsOpen, setBylawsOpen] = useState(false);
   const [integrationsOpen, setIntegrationsOpen] = useState(false);
   const [browserOpen, setBrowserOpen] = useState(false);
@@ -1619,6 +1621,7 @@ function Home() {
                 Your private command centre for the workday.
               </p>
             </div>
+            <button type="button" onClick={() => { setSidebarOpen(false); setWorkspaceOpen(true); }} className="mt-2 flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2.5 text-left text-[12px] font-semibold hover:bg-[hsl(var(--sidebar-accent))]"><FileText size={14} /> IDE, terminal &amp; reminders</button>
             <button type="button" onClick={() => { setSidebarOpen(false); setBylawsOpen(true); }} className="mt-2 flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2.5 text-left text-[12px] font-semibold hover:bg-[hsl(var(--sidebar-accent))]"><FileText size={14} /> Bylaws</button>
 <button
               type="button"
@@ -2077,6 +2080,7 @@ function Home() {
         </main>
       </div>
       {memoryOpen && <MemoryPanel onClose={() => setMemoryOpen(false)} onNotice={setNotice} />}
+      {workspaceOpen && <WorkspacePanel onClose={() => setWorkspaceOpen(false)} />}
       {bylawsOpen && <BylawsPanel onClose={() => setBylawsOpen(false)} />}
       {integrationsOpen && <IntegrationsPanel onClose={() => setIntegrationsOpen(false)} onNotice={setNotice} />}
       {browserOpen && <BrowserPanel onClose={() => setBrowserOpen(false)} />}

@@ -1,3 +1,4 @@
+import { startReminderTimer } from "./services/reminders";
 import 'dotenv/config';
 import app from "./app";
 import { logger } from "./lib/logger";
@@ -56,4 +57,5 @@ app.listen(port, (err) => {
 
   // Telegram runs only when TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USER_IDS are set.
   startTelegramFromEnv(logger);
+  startReminderTimer(() => logger.warn("Could not process reminders"));
 });
