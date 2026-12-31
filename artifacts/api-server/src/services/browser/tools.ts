@@ -146,4 +146,77 @@ export const browserCloseTool: AssistantTool<{ sessionId: string }> = {
   async execute({ sessionId: id }, context) { return browserAutomationService.close(owner(context), id); },
 };
 
-export const browserTools = [browserOpenTool, browserReadTool, browserScreenshotTool, browserClickTool, browserTypeTool, browserCloseTool] as const;
+type ApplicationFillInput = {
+  sessionId: string;
+  expectedUrl: string;
+  fields: Array<{ selector: string; label: string; text: string }>;
+};
+
+export function parseApplicationFill(input: unknown): ApplicationFillInput {
+  const value = record(input, ["sessionId", "expectedUrl", "fields"]);
+  const id = sessionId(value.sessionId);
+  const url = expectedUrl(value.expectedUrl);
+  if (!Array.isArray(value.fields) || value.fields.length < 1 || value.fields.length > 12) {
+    throw new Error("Provide between 1 and 12 application fields.");
+  }
+  const fields = value.fields.map(field => {
+    const item = record(field, ["selector", "label", "text"]);
+    if (typeof item.text !== "string" || !item.text.trim() || item.text.length > 500 || /[\r\n\t]/.test(item.text)) {
+      throw new Error("Each answer must contain 1 to 500 single-line characters.");
+    }
+    return { selector: selector(item.selector), label: label(item.label), text: item.text };
+  });
+  if (new Set(fields.map(field => field.selector)).size !== fields.length) throw new Error("Duplicate fields.");
+  return { sessionId: id, expectedUrl: url, fields };
+}
+
+export const browserFillApplicationTool: AssistantTool<ApplicationFillInput> = {
+  name: "browser_fill_application",
+  description: "Fill a batch of text fields on a job application page using only answers the user supplied or explicitly approved for this application. Read the page first. Ask the user for missing answers. This tool does not submit the application. One approval covers the listed fields and values.",
+  inputSchema: {
+    description: "Exact text fields on the current job application page.",
+    jsonSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        sessionId: { type: "string", format: "uuid" },
+        expectedUrl: { type: "string", maxLength: 2048 },
+        fields: { type: "array", minItems: 1, maxItems: 12, items: {
+          type: "object", additionalProperties: false,
+          properties: {
+            selector: { type: "string", minLength: 1, maxLength: 300 },
+            label: { type: "string", minLength: 1, maxLength: 120 },
+            text: { type: "string", minLength: 1, maxLength: 500 },
+          },
+          required: ["selector", "label", "text"],
+        } },
+      },
+      required: ["sessionId", "expectedUrl", "fields"],
+    },
+    parse: parseApplicationFill,
+  },
+  permission: "confirmation_required",
+  approvalPreview(input) {
+    return {
+      title: "Fill job application fields",
+      summary: "On " + input.expectedUrl + "\n" + input.fields.map(field => field.label + ": " + field.text).join("\n"),
+    };
+  },
+  timeoutMs: 120_000,
+  async execute(input, context) {
+    const ownerKey = owner(context);
+    const completed: string[] = [];
+    for (const field of input.fields) {
+      try {
+        await browserAutomationService.type(ownerKey, {
+          sessionId: input.sessionId, expectedUrl: input.expectedUrl, ...field,
+        });
+        completed.push(field.label);
+      } catch {
+        return { completed, stoppedAt: field.label, message: "The remaining fields were not filled. Read the page again before continuing." };
+      }
+    }
+    return { completed, submitted: false };
+  },
+};
+
+export const browserTools = [browserOpenTool, browserReadTool, browserScreenshotTool, browserClickTool, browserTypeTool, browserFillApplicationTool, browserCloseTool] as const;

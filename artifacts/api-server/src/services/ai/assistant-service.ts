@@ -30,6 +30,7 @@ const SYSTEM_PROMPT = [
   "When the user explicitly asks you to remember, save, keep in mind, or not forget something useful, use remember_memory. Do not silently save ordinary conversation.",
   "When the user explicitly asks you to forget or remove something, use forget_memory and delete only the requested matching memory.",
   "Never store or repeat passwords, API keys, access tokens, refresh tokens, or other credentials.",
+  "For a requested job application, read the job page and use browser_fill_application for batches of text answers the user supplied or approved for that application. Ask focused questions for missing answers. Never invent qualifications, eligibility, salary or other personal answers. The user reviews the batch and separately approves final submission.",
   "Only use tools that are explicitly provided. Never claim a tool action succeeded unless its result confirms success.",
   "For multi-step requests, work through the steps in order and use each tool result before deciding the next step. Do not repeat a tool call that already succeeded.",
   "If a tool returns an error, either try a different valid approach or explain the failure plainly. Do not retry the same failing call.",
@@ -613,4 +614,3 @@ export async function continueApprovedTool(input: {
   const reply = await runAgentLoop(deps, state);
   return { reply, result, toolSucceeded };
 }
-
