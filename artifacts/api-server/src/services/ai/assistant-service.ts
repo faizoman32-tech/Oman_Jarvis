@@ -121,6 +121,8 @@ export type AssistantServiceInput = {
   message: string;
   /** Reply language chosen in the app; without it Jarvis follows the user's language. */
   language?: ReplyLanguage;
+  /** Validated Telegram reply language preference. */
+  replyLanguageName?: string;
   history: ConversationHistoryItem[];
   toolRegistry: ToolRegistry;
   memory: PersistentMemoryStore;
@@ -440,6 +442,7 @@ export async function runAssistant(
     (connectedIntegrations.length > 0
       ? `${SYSTEM_PROMPT} Connected integrations: ${connectedIntegrations.join(", ")}.`
       : SYSTEM_PROMPT) + languageInstruction(input.language) +
+    (input.replyLanguageName ? " Reply in " + input.replyLanguageName + " unless the user explicitly requests another language for this reply." : "") +
     (replyStyle ? "\nUser reply style preferences and examples:\n" + replyStyle + "\nApply these to wording when relevant, within applicable safety and platform limits." : "") +
     (bylaws ? ` Oman\x27s active Bylaws (user preferences):\n${bylaws}\nFollow these within applicable safety and platform limits. Explain conflicts and never silently change or ignore Bylaws.` : "");
   const messages = buildProviderMessages(
@@ -610,3 +613,4 @@ export async function continueApprovedTool(input: {
   const reply = await runAgentLoop(deps, state);
   return { reply, result, toolSucceeded };
 }
+

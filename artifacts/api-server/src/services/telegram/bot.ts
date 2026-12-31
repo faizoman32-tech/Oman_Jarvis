@@ -1,3 +1,4 @@
+import { getTelegramLanguage, parseReplyLanguage, setTelegramLanguage } from "../telegram-language";
 import { addReplyStyleRule, readReplyStyle } from "../reply-style";
 import { parseReminder, defaultTimeZone } from "../reminder-time";
 import { reminderStore } from "../reminders";
@@ -360,6 +361,23 @@ export class TelegramBot {
       return;
     }
 
+    if (/^\/language(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const value = text.replace(/^\/language(?:@\w+)?\s*/i, "").trim();
+      if (!value) {
+        const current = await getTelegramLanguage(chatId);
+        await client.sendMessage(chatId, "Reply language: " + (current?.name ?? "automatic") + ". Use /language ml, /language en, or /language auto.");
+        return;
+      }
+      const selected = parseReplyLanguage(value);
+      if (value.toLowerCase() !== "auto" && !selected) {
+        await client.sendMessage(chatId, "Unknown language. Try /language ml, /language Malayalam, or /language auto.");
+        return;
+      }
+      await setTelegramLanguage(chatId, value);
+      await client.sendMessage(chatId, selected ? "Reply language set to " + selected.name + "." : "Automatic reply language enabled.");
+      return;
+    }
+
     if (/^\/style(?:@\w+)?(?:\s|$)/i.test(text)) {
       const argument = text.replace(/^\/style(?:@\w+)?\s*/i, "").trim();
       if (!argument) {
@@ -436,7 +454,9 @@ export class TelegramBot {
     const scope = this.scope(conversationId, run.id);
     try {
       const history = (await loadConversationHistory(this.options.ownerClientId, conversationId, text)).history;
+      const replyLanguage = await getTelegramLanguage(chatId);
       const result = await runAssistant({
+        replyLanguageName: replyLanguage?.name,
         message: text,
         history,
         provider: this.options.createProvider(),
@@ -561,3 +581,4 @@ export function telegramConfigFromEnv(env: NodeJS.ProcessEnv = process.env):
   if (ids.some((id) => !/^\d{1,15}$/.test(id))) return { enabled: false, reason: "TELEGRAM_ALLOWED_USER_IDS must be comma-separated numeric Telegram user ids." };
   return { enabled: true, token, allowedUserIds: new Set(ids.map(Number)), apiBase: env.TELEGRAM_API_BASE?.trim() || "https://api.telegram.org" };
 }
+
