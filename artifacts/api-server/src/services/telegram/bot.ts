@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { extractText } from "../documents";
-import { orbitStore, orbitStates, formatOrbit, codeSearchReply, type OrbitState } from "../orbit";
+import { orbitStore, orbitStates, formatOrbit, codeSearchReply, reviewTransitions, reviewPage, type OrbitState, type Orbit } from "../orbit";
 import { getResume, saveResume } from "../resume";
 import { getTelegramLanguage, parseReplyLanguage, setTelegramLanguage } from "../telegram-language";
 import { addReplyStyleRule, readReplyStyle } from "../reply-style";
@@ -83,7 +83,7 @@ const HELP = [
   "/new - start a new conversation",
   "/help - show this message",
   "/status - show Jarvis availability",
-  "/orbit find [role and city] - find opportunities", "/orbit match [role and city] - rank using your Profile Pack", "/orbit list - view saved opportunities", "/pack - check your Profile Pack", "Send a voice note for transcription when configured.",
+  "/orbit review - review saved Opportunities", "/orbit find [role and city] - find opportunities", "/orbit match [role and city] - rank using your Profile Pack", "/orbit list - view saved opportunities", "/pack - check your Profile Pack", "Send a voice note for transcription when configured.",
   "",
   "Actions that need your approval come with Approve and Reject buttons.",
 ].join("\n");
@@ -281,6 +281,17 @@ export class TelegramBot {
     await db.update(conversationsTable).set({ updatedAt: sql`now()` }).where(eq(conversationsTable.id, conversationId));
   }
 
+  private reviewKeyboard(item: Orbit): InlineKeyboard {
+    return { inline_keyboard: [
+      ...reviewTransitions(item.state).map(state => [{ text: state === "reviewing" ? "Mark reviewing" : state === "followup" ? "Mark follow-up" : "Close", callback_data: `or:s:${item.id}:${state}` }]),
+    ] };
+  }
+
+  private async showReview(chatId: number, item: Orbit) {
+    const keyboard = this.reviewKeyboard(item);
+    await this.options.client.sendMessage(chatId, formatOrbit(item) + "\n\nOpen the link to review. Ask Jarvis to help with this link when ready. Mark sent only after you have submitted it using /orbit set ID sent. Use /orbit follow ID at 10 am tomorrow to schedule a reminder.", keyboard.inline_keyboard.length ? keyboard : undefined);
+  }
+
   private approvalKeyboard(approvalId: string): InlineKeyboard {
     return { inline_keyboard: [[
       { text: "Approve", callback_data: `ap:${approvalId}:a` },
@@ -462,7 +473,20 @@ export class TelegramBot {
       const [action, ...rest] = argument.split(/\s+/);
       const value = rest.join(" ");
       try {
-        if (action?.toLowerCase() === "match" && value) {
+        if (action?.toLowerCase() === "review") {
+          const items = await orbitStore.list();
+          if (value) {
+            const item = items.find(entry => entry.id === value);
+            if (!item) throw new Error("Orbit not found.");
+            await this.showReview(chatId, item);
+          } else {
+            const page = reviewPage(items);
+            const keyboard: InlineKeyboard = { inline_keyboard: page.map(item => [{
+              text: (item.company + " · " + item.role).slice(0, 60), callback_data: `or:v:${item.id}`,
+            }]) };
+            await client.sendMessage(chatId, page.length ? "Choose an Opportunity to review." : "No open Opportunities. Save one with /orbit save.", page.length ? keyboard : undefined);
+          }
+        } else if (action?.toLowerCase() === "match" && value) {
           const pack = await getResume();
           if (!pack) throw new Error("Use /pack to save your Profile Pack first.");
           if (pack.extension === ".doc") throw new Error("Use a PDF or DOCX Profile Pack for matching.");
@@ -503,7 +527,7 @@ export class TelegramBot {
           const reminder = await reminderStore.add("Hey Oman, time to follow up on " + item.company + " · " + item.role + ".", parsed.dueAt, { personalized: true, timeZone: parsed.timeZone, repeat: parsed.repeat });
           await client.sendMessage(chatId, "Follow-up scheduled for " + new Intl.DateTimeFormat("en-GB", { timeZone: parsed.timeZone, dateStyle: "medium", timeStyle: "short" }).format(new Date(reminder.dueAt)) + " (" + parsed.timeZone + ").");
         } else {
-          await client.sendMessage(chatId, "/orbit match role city\n/orbit find role city\n/orbit save company | role | https link\n/orbit list\n/orbit set ID saved|reviewing|sent|followup|closed\n/orbit follow ID at 10 am tomorrow\n/pack");
+          await client.sendMessage(chatId, "/orbit review [ID]\n/orbit match role city\n/orbit find role city\n/orbit save company | role | https link\n/orbit list\n/orbit set ID saved|reviewing|sent|followup|closed\n/orbit follow ID at 10 am tomorrow\n/pack");
         }
       } catch (error) {
         await client.sendMessage(chatId, error instanceof Error && /^(Use |Orbit |Unknown |HTTPS|Invalid |Could not read )/.test(error.message) ? error.message : "Could not complete that Orbit action. Check the arguments and try again.");
@@ -575,6 +599,25 @@ export class TelegramBot {
       this.state.ignoredUpdates += 1;
       this.options.log.warn({ userId: query.from.id }, "Ignored Telegram button press from an unauthorised user");
       await client.answerCallback(query.id, "Not allowed.").catch(() => undefined);
+      return;
+    }
+    const orbitAction = /^or:(v|s):([0-9a-f-]{36})(?::(reviewing|followup|closed))?$/i.exec(query.data ?? "");
+    if (orbitAction) {
+      const chatId = query.message!.chat.id;
+      await client.answerCallback(query.id, "Opening review…");
+      try {
+        const [, action, id, state] = orbitAction;
+        let item = (await orbitStore.list()).find(entry => entry.id === id);
+        if (!item) throw new Error("Orbit not found.");
+        if (action === "s") {
+          if (!state) throw new Error("Invalid review action.");
+          item = await orbitStore.transition(id!, state as OrbitState);
+        }
+        if (query.message) await client.clearButtons(chatId, query.message.message_id).catch(() => undefined);
+        await this.showReview(chatId, item);
+      } catch (error) {
+        await client.sendMessage(chatId, error instanceof Error && /^(Orbit |This action |Invalid review )/.test(error.message) ? error.message : "Could not open the review. Try /orbit review.");
+      }
       return;
     }
     const match = APPROVAL_DATA.exec(query.data ?? "");

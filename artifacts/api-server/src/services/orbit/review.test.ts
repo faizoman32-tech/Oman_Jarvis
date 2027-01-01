@@ -1,0 +1,36 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+test("Telegram review selects and updates an Orbit without sending externally", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "jarvis-review-"));
+  process.env.JARVIS_ORBIT_FILE = join(dir, "orbits.json");
+  try {
+    const { orbitStore, reviewPage, reviewTransitions } = await import("./index");
+    const { TelegramBot } = await import("../telegram/bot");
+    const item = await orbitStore.add("Example", "Typist", "https://example.com/one");
+    const messages: Array<{ text: string; keyboard?: { inline_keyboard: Array<Array<{ callback_data: string }>> } }> = [];
+    const client = {
+      sendMessage: async (_id: number, text: string, keyboard?: { inline_keyboard: Array<Array<{ callback_data: string }>> }) => { messages.push({ text, keyboard }); },
+      answerCallback: async () => true,
+      clearButtons: async () => true,
+    };
+    const bot = new TelegramBot({ client, allowedUserIds: new Set([1]), log: { info() {}, warn() {} } } as never);
+    const chat = { id: 1, type: "private" as const };
+    const from = { id: 1 };
+    await bot.handle({ update_id: 1, message: { message_id: 1, chat, from, date: 0, text: "/orbit review" } });
+    const select = messages.at(-1)?.keyboard?.inline_keyboard[0]?.[0]?.callback_data;
+    assert.equal(select, "or:v:" + item.id);
+    await bot.handle({ update_id: 2, callback_query: { id: "a", from, data: select, message: { message_id: 2, chat, date: 0 } } });
+    const update = messages.at(-1)?.keyboard?.inline_keyboard[0]?.[0]?.callback_data;
+    assert.equal(update, "or:s:" + item.id + ":reviewing");
+    await bot.handle({ update_id: 3, callback_query: { id: "b", from, data: update, message: { message_id: 3, chat, date: 0 } } });
+    assert.equal((await orbitStore.list())[0]?.state, "reviewing");
+    await bot.handle({ update_id: 4, callback_query: { id: "c", from, data: update, message: { message_id: 3, chat, date: 0 } } });
+    assert.match(messages.at(-1)!.text, /no longer available/);
+    assert.deepEqual(reviewTransitions("closed"), []);
+    assert.equal(reviewPage([{ ...item, state: "closed" }]).length, 0);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

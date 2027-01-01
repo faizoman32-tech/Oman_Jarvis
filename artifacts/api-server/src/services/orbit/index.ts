@@ -44,6 +44,16 @@ export function createOrbitStore(file = resolve(process.env.JARVIS_ORBIT_FILE ||
       const item: Orbit = { id: randomUUID(), company, role, url: url.href, state: "saved", createdAt: now, updatedAt: now };
       items.push(item); await write(items); return item;
     }),
+    transition: (id: string, state: OrbitState) => serial(async () => {
+      const items = await read();
+      const item = items.find(value => value.id === id);
+      if (!item) throw new Error("Orbit not found.");
+      if (!reviewTransitions(item.state).includes(state)) throw new Error("This action is no longer available. Open the review again.");
+      item.state = state;
+      item.updatedAt = new Date().toISOString();
+      await write(items);
+      return item;
+    }),
     update: (id: string, state: OrbitState) => serial(async () => {
       if (!orbitStates.includes(state)) throw new Error("Unknown state.");
       const items = await read();
@@ -65,4 +75,18 @@ export function codeSearchReply(text: string) {
     .replace(/\bNo matching listings\b/g, "No matching opportunities")
     .replace(/\bjob feed\b/g, "opportunity feed")
     .replace(/\/jobs accountant Dubai/g, "/orbit find accountant Dubai");
+}
+
+export function reviewTransitions(state: OrbitState): OrbitState[] {
+  switch (state) {
+    case "saved": return ["reviewing", "closed"];
+    case "reviewing": return ["followup", "closed"];
+    case "sent": return ["followup", "closed"];
+    case "followup": return ["closed"];
+    default: return [];
+  }
+}
+
+export function reviewPage(items: Orbit[]): Orbit[] {
+  return items.filter(item => item.state !== "closed").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 8);
 }
