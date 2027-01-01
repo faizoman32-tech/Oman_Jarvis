@@ -7,9 +7,11 @@ import { join } from "node:path";
 test("Telegram review selects and updates an Orbit without sending externally", async () => {
   const dir = await mkdtemp(join(tmpdir(), "jarvis-review-"));
   process.env.JARVIS_ORBIT_FILE = join(dir, "orbits.json");
+  process.env.JARVIS_REMINDERS_FILE = join(dir, "reminders.json");
   try {
     const { orbitStore, reviewPage, reviewTransitions } = await import("./index");
     const { TelegramBot } = await import("../telegram/bot");
+    const { reminderStore } = await import("../reminders");
     const item = await orbitStore.add("Example", "Typist", "https://example.com/one");
     const messages: Array<{ text: string; keyboard?: { inline_keyboard: Array<Array<{ callback_data: string }>> } }> = [];
     const client = {
@@ -30,6 +32,12 @@ test("Telegram review selects and updates an Orbit without sending externally", 
     assert.equal((await orbitStore.list())[0]?.state, "reviewing");
     await bot.handle({ update_id: 4, callback_query: { id: "c", from, data: update, message: { message_id: 3, chat, date: 0 } } });
     assert.match(messages.at(-1)!.text, /no longer available/);
+    await bot.handle({ update_id: 5, message: { message_id: 5, chat, from, date: 0, text: "/orbit set " + item.id + " sent" } });
+    assert.equal((await reminderStore.list()).length, 1);
+    await bot.handle({ update_id: 6, message: { message_id: 6, chat, from, date: 0, text: "/orbit set " + item.id + " sent" } });
+    assert.equal((await reminderStore.list()).length, 1);
+    await bot.handle({ update_id: 7, message: { message_id: 7, chat, from, date: 0, text: "/orbit follow " + item.id + " at 10 am tomorrow" } });
+    assert.equal((await reminderStore.list()).length, 2);
     assert.deepEqual(reviewTransitions("closed"), []);
     assert.equal(reviewPage([{ ...item, state: "closed" }]).length, 0);
   } finally { await rm(dir, { recursive: true, force: true }); }
