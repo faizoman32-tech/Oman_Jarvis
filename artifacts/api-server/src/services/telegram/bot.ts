@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import { extractText } from "../documents";
+import { orbitStore, orbitStates, formatOrbit, codeSearchReply, type OrbitState } from "../orbit";
 import { getResume, saveResume } from "../resume";
 import { getTelegramLanguage, parseReplyLanguage, setTelegramLanguage } from "../telegram-language";
 import { addReplyStyleRule, readReplyStyle } from "../reply-style";
@@ -80,7 +83,7 @@ const HELP = [
   "/new - start a new conversation",
   "/help - show this message",
   "/status - show Jarvis availability",
-  "/jobs [job title and city] - search current job listings", "Send a voice note for transcription when configured.",
+  "/orbit find [role and city] - find opportunities", "/orbit match [role and city] - rank using your Profile Pack", "/orbit list - view saved opportunities", "/pack - check your Profile Pack", "Send a voice note for transcription when configured.",
   "",
   "Actions that need your approval come with Approve and Reject buttons.",
 ].join("\n");
@@ -309,19 +312,19 @@ export class TelegramBot {
     }
     const chatId = message.chat.id;
     const client = this.options.client;
-    if (message.document && /^\/resume(?:@\w+)?\s*$/i.test(message.caption ?? "")) {
+    if (message.document && /^\/(?:resume|pack)(?:@\w+)?\s*$/i.test(message.caption ?? "")) {
       const document = message.document;
       if (this.overLimit(message.from?.id ?? 0)) {
         await client.sendMessage(chatId, "Please wait a moment before sending another file."); return;
       }
       if (!document.file_name || !/\.(pdf|doc|docx)$/i.test(document.file_name) || (document.file_size ?? 0) > 10 * 1024 * 1024) {
-        await client.sendMessage(chatId, "Send a PDF, DOC or DOCX file under 10 MB with caption /resume."); return;
+        await client.sendMessage(chatId, "Send a PDF, DOC or DOCX file under 10 MB with caption /pack."); return;
       }
       try {
         const saved = await saveResume(document.file_name, await client.downloadFile(document.file_id));
-        await client.sendMessage(chatId, "Saved CV: " + saved.name + ". I will ask before uploading it to a job site.");
+        await client.sendMessage(chatId, "Profile Pack saved: " + saved.name + ". I will ask before sharing it.");
       } catch {
-        await client.sendMessage(chatId, "Could not save the CV. Check the file format and size, then try again.");
+        await client.sendMessage(chatId, "Could not save the Profile Pack. Check the file format and size, then try again.");
       }
       return;
     }
@@ -378,9 +381,9 @@ export class TelegramBot {
       return;
     }
 
-    if (/^\/resume(?:@\w+)?\s*$/i.test(text)) {
+    if (/^\/(?:resume|pack)(?:@\w+)?\s*$/i.test(text)) {
       const resume = await getResume();
-      await client.sendMessage(chatId, resume ? "Saved CV: " + resume.name + ". Send a new CV as a document with caption /resume to replace it." : "No CV saved. Send a PDF, DOC or DOCX as a document with caption /resume.");
+      await client.sendMessage(chatId, resume ? "Profile Pack: " + resume.name + ". Send a new document with caption /pack to replace it." : "No Profile Pack saved. Send a PDF, DOC or DOCX as a document with caption /pack.");
       return;
     }
     if (/^\/language(?:@\w+)?(?:\s|$)/i.test(text)) {
@@ -453,11 +456,65 @@ export class TelegramBot {
       await client.sendMessage(chatId, removed ? "Reminder cancelled." : "Reminder not found.");
       return;
     }
+    const orbitCommand = /^\/orbit(?:@\w+)?(?:\s+([\s\S]+))?$/i.exec(text);
+    if (orbitCommand) {
+      const argument = (orbitCommand[1] ?? "").trim();
+      const [action, ...rest] = argument.split(/\s+/);
+      const value = rest.join(" ");
+      try {
+        if (action?.toLowerCase() === "match" && value) {
+          const pack = await getResume();
+          if (!pack) throw new Error("Use /pack to save your Profile Pack first.");
+          if (pack.extension === ".doc") throw new Error("Use a PDF or DOCX Profile Pack for matching.");
+          const extracted = await extractText(await readFile(pack.path), "", pack.name);
+          if (!extracted.text) throw new Error("Could not read the Profile Pack. Try a text-based PDF or DOCX.");
+          await client.sendTyping(chatId).catch(() => undefined);
+          await client.sendMessage(chatId, codeSearchReply(await searchJobs(value, extracted.text)));
+        } else if (action?.toLowerCase() === "find" && value) {
+          await client.sendTyping(chatId).catch(() => undefined);
+          await client.sendMessage(chatId, codeSearchReply(await searchJobs(value)));
+        } else if (action?.toLowerCase() === "list") {
+          const items = await orbitStore.list();
+          await client.sendMessage(chatId, items.length ? items.slice(-30).reverse().map(formatOrbit).join("\n\n") : "No opportunities saved yet.");
+        } else if (action?.toLowerCase() === "save") {
+          const parts = value.split("|").map(part => part.trim());
+          if (parts.length !== 3) throw new Error("Use /orbit save company | role | https link");
+          await client.sendMessage(chatId, "Saved\n" + formatOrbit(await orbitStore.add(parts[0]!, parts[1]!, parts[2]!)));
+        } else if (action?.toLowerCase() === "set") {
+          const [id, state] = rest;
+          if (!id || !state || rest.length !== 2 || !orbitStates.includes(state as OrbitState)) throw new Error("Use /orbit set ID saved|reviewing|sent|followup|closed");
+          const previous = (await orbitStore.list()).find(item => item.id === id);
+          const updated = await orbitStore.update(id, state as OrbitState);
+          let note = "";
+          if (state === "sent" && previous?.state !== "sent") {
+            try {
+              await reminderStore.add("Hey Oman, time to follow up on " + updated.company + " · " + updated.role + ".", new Date(Date.now() + 7 * 86400_000).toISOString(), { personalized: true });
+              note = "\nA follow-up reminder is scheduled in 7 days.";
+            } catch {
+              note = "\nThe follow-up reminder could not be scheduled. Use /orbit follow to set one.";
+            }
+          }
+          await client.sendMessage(chatId, "Updated\n" + formatOrbit(updated) + note);
+        } else if (action?.toLowerCase() === "follow") {
+          const [id, ...time] = rest;
+          const item = (await orbitStore.list()).find(entry => entry.id === id);
+          const parsed = parseReminder("remind me to follow up " + time.join(" "));
+          if (!item || !parsed) throw new Error("Use /orbit follow ID at 10 am tomorrow");
+          const reminder = await reminderStore.add("Hey Oman, time to follow up on " + item.company + " · " + item.role + ".", parsed.dueAt, { personalized: true, timeZone: parsed.timeZone, repeat: parsed.repeat });
+          await client.sendMessage(chatId, "Follow-up scheduled for " + new Intl.DateTimeFormat("en-GB", { timeZone: parsed.timeZone, dateStyle: "medium", timeStyle: "short" }).format(new Date(reminder.dueAt)) + " (" + parsed.timeZone + ").");
+        } else {
+          await client.sendMessage(chatId, "/orbit match role city\n/orbit find role city\n/orbit save company | role | https link\n/orbit list\n/orbit set ID saved|reviewing|sent|followup|closed\n/orbit follow ID at 10 am tomorrow\n/pack");
+        }
+      } catch (error) {
+        await client.sendMessage(chatId, error instanceof Error && /^(Use |Orbit |Unknown |HTTPS|Invalid |Could not read )/.test(error.message) ? error.message : "Could not complete that Orbit action. Check the arguments and try again.");
+      }
+      return;
+    }
     const jobQuery = jobSearchQuery(text);
     if (jobQuery) {
       await client.sendTyping(chatId).catch(() => undefined);
       const reply = await searchJobs(jobQuery);
-      await client.sendMessage(chatId, reply);
+      await client.sendMessage(chatId, codeSearchReply(reply));
       return;
     }
 

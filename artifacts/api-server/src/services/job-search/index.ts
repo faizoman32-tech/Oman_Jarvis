@@ -31,7 +31,13 @@ export function matchesJobTitle(title: unknown, keywords: string): boolean {
 }
 const plain = (value: unknown, max: number) => typeof value === "string" ? value.replace(/[\r\n]+/g, " ").trim().slice(0, max) : "";
 
-export async function searchJobs(query: string): Promise<string> {
+export function profileOverlap(title: string, profile: string): number {
+  const words = (value: string) => new Set(value.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+  const known = words(profile);
+  return [...words(title)].filter(word => known.has(word)).length;
+}
+
+export async function searchJobs(query: string, profile?: string): Promise<string> {
   const { keywords, emirate } = jobFilters(query);
   if (!keywords) return "Please include a job title, for example /jobs accountant Dubai.";
   const url = new URL("https://gulfjobsites.com/uae/api/jobs.json");
@@ -48,15 +54,17 @@ export async function searchJobs(query: string): Promise<string> {
       if (!matchesJobTitle(job.title, keywords)) return false;
       try { return typeof job.url === "string" && new URL(job.url).hostname === "gulfjobsites.com" && new URL(job.url).protocol === "https:"; }
       catch { return false; }
-    }).slice(0, 5);
+    });
+    if (profile) jobs.sort((a, b) => profileOverlap(plain(b.title, 180), profile) - profileOverlap(plain(a.title, 180), profile));
+    const results = jobs.slice(0, 5);
     const search = new URL("https://gulfjobsites.com/uae/search/");
     search.search = url.search;
-    if (!jobs.length) return "No matching listings in the last 30 days on GulfJobSites for " + keywords + (emirate ? " in " + emirate : "") + ".\nTry a related title or browse " + search.toString();
+    if (!results.length) return "No matching listings in the last 30 days on GulfJobSites for " + keywords + (emirate ? " in " + emirate : "") + ".\nTry a related title or browse " + search.toString();
     return [
       "Jobs listed in the last 30 days on GulfJobSites for " + keywords + (emirate ? " in " + emirate : "") + ".",
-      ...jobs.map((job, i) => (i + 1) + ". " + plain(job.title, 180) + " — " + plain(job.employer, 120) +
+      ...results.map((job, i) => (i + 1) + ". " + plain(job.title, 180) + " — " + plain(job.employer, 120) +
         "\n" + plain(job.location, 100) + " · " + plain(job.posted, 20) + "\n" + job.url),
-      "Check each listing for current availability. Source: GulfJobSites.",
+      (profile ? "Ranked by simple title and Profile Pack word overlap. Review each result. " : "") + "Check each listing for current availability. Source: GulfJobSites.",
     ].join("\n\n");
   } catch {
     return "The UAE job feed is temporarily unavailable. Please try again later.";

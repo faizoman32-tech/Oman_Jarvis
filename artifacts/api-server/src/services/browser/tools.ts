@@ -279,7 +279,7 @@ export const browserUploadResumeTool: AssistantTool<ResumeUploadInput> = {
   },
   permission: "confirmation_required",
   approvalPreview(input) {
-    return { title: "Upload saved CV", summary: "Upload " + input.filename + " to " + input.label + " on " + input.expectedUrl + "." };
+    return { title: "Share Profile Pack", summary: "Upload " + input.filename + " to " + input.label + " on " + input.expectedUrl + "." };
   },
   async execute(input, context) {
     const resume = await getResume();
