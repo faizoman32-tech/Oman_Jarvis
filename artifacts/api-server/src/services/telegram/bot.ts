@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { extractText } from "../documents";
-import { orbitStore, orbitStates, formatOrbit, codeSearchReply, reviewTransitions, reviewPage, type OrbitState, type Orbit } from "../orbit";
+import { orbitStore, orbitStates, formatOrbit, codeSearchReply, reviewTransitions, reviewPagination, type OrbitState, type Orbit } from "../orbit";
 import { getResume, saveResume } from "../resume";
 import { getTelegramLanguage, parseReplyLanguage, setTelegramLanguage } from "../telegram-language";
 import { addReplyStyleRule, readReplyStyle } from "../reply-style";
@@ -287,6 +287,18 @@ export class TelegramBot {
     ] };
   }
 
+  private async showReviewPage(chatId: number, requested = 0) {
+    const page = reviewPagination(await orbitStore.list(), requested);
+    const rows = page.items.map(item => [{
+      text: (item.company + " · " + item.role).slice(0, 60), callback_data: `or:v:${item.id}`,
+    }]);
+    const navigation: Array<{ text: string; callback_data: string }> = [];
+    if (page.page > 0) navigation.push({ text: "Previous", callback_data: `or:p:${page.page - 1}` });
+    if (page.page + 1 < page.totalPages) navigation.push({ text: "Next", callback_data: `or:p:${page.page + 1}` });
+    if (navigation.length) rows.push(navigation);
+    const text = page.items.length ? "Choose an Opportunity to review. Page " + (page.page + 1) + " of " + page.totalPages + "." : "No open Opportunities. Save one with /orbit save.";
+    await this.options.client.sendMessage(chatId, text, rows.length ? { inline_keyboard: rows } : undefined);
+  }
   private async showReview(chatId: number, item: Orbit) {
     const keyboard = this.reviewKeyboard(item);
     await this.options.client.sendMessage(chatId, formatOrbit(item) + "\n\nOpen the link to review. Ask Jarvis to help with this link when ready. Mark sent only after you have submitted it using /orbit set ID sent. Use /orbit follow ID at 10 am tomorrow to schedule a reminder.", keyboard.inline_keyboard.length ? keyboard : undefined);
@@ -480,11 +492,7 @@ export class TelegramBot {
             if (!item) throw new Error("Orbit not found.");
             await this.showReview(chatId, item);
           } else {
-            const page = reviewPage(items);
-            const keyboard: InlineKeyboard = { inline_keyboard: page.map(item => [{
-              text: (item.company + " · " + item.role).slice(0, 60), callback_data: `or:v:${item.id}`,
-            }]) };
-            await client.sendMessage(chatId, page.length ? "Choose an Opportunity to review." : "No open Opportunities. Save one with /orbit save.", page.length ? keyboard : undefined);
+            await this.showReviewPage(chatId);
           }
         } else if (action?.toLowerCase() === "match" && value) {
           const pack = await getResume();
@@ -599,6 +607,18 @@ export class TelegramBot {
       this.state.ignoredUpdates += 1;
       this.options.log.warn({ userId: query.from.id }, "Ignored Telegram button press from an unauthorised user");
       await client.answerCallback(query.id, "Not allowed.").catch(() => undefined);
+      return;
+    }
+    const pageAction = /^or:p:(\d{1,3})$/.exec(query.data ?? "");
+    if (pageAction) {
+      const chatId = query.message!.chat.id;
+      await client.answerCallback(query.id, "Opening page…");
+      try {
+        await this.showReviewPage(chatId, Number(pageAction[1]));
+        await client.clearButtons(chatId, query.message!.message_id).catch(() => undefined);
+      } catch {
+        await client.sendMessage(chatId, "Could not open that page. Try /orbit review.");
+      }
       return;
     }
     const orbitAction = /^or:(v|s):([0-9a-f-]{36})(?::(reviewing|followup|closed))?$/i.exec(query.data ?? "");

@@ -87,6 +87,15 @@ export function reviewTransitions(state: OrbitState): OrbitState[] {
   }
 }
 
+export const REVIEW_PAGE_SIZE = 8;
+export function reviewPagination(items: Orbit[], requested = 0) {
+  const open = items.filter(item => item.state !== "closed")
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
+  const totalPages = Math.max(1, Math.ceil(open.length / REVIEW_PAGE_SIZE));
+  const page = Math.min(totalPages - 1, Math.max(0, Number.isSafeInteger(requested) ? requested : 0));
+  return { page, totalPages, items: open.slice(page * REVIEW_PAGE_SIZE, (page + 1) * REVIEW_PAGE_SIZE) };
+}
+
 export function reviewPage(items: Orbit[]): Orbit[] {
-  return items.filter(item => item.state !== "closed").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 8);
+  return reviewPagination(items).items;
 }

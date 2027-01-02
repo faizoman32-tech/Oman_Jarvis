@@ -39,6 +39,22 @@ test("Telegram review selects and updates an Orbit without sending externally", 
     await bot.handle({ update_id: 7, message: { message_id: 7, chat, from, date: 0, text: "/orbit follow " + item.id + " at 10 am tomorrow" } });
     assert.equal((await reminderStore.list()).length, 2);
     assert.deepEqual(reviewTransitions("closed"), []);
+    for (let index = 0; index < 10; index++) {
+      await orbitStore.add("Company " + index, "Role", "https://example.com/extra/" + index);
+    }
+    await bot.handle({ update_id: 8, message: { message_id: 8, chat, from, date: 0, text: "/orbit review" } });
+    const firstPage = messages.at(-1)!;
+    assert.match(firstPage.text, /Page 1 of 2/);
+    const next = firstPage.keyboard?.inline_keyboard.at(-1)?.[0]?.callback_data;
+    assert.equal(next, "or:p:1");
+    await bot.handle({ update_id: 9, callback_query: { id: "next", from, data: next, message: { message_id: 8, chat, date: 0 } } });
+    const secondPage = messages.at(-1)!;
+    assert.match(secondPage.text, /Page 2 of 2/);
+    assert.equal(secondPage.keyboard?.inline_keyboard.at(-1)?.[0]?.callback_data, "or:p:0");
+    await bot.handle({ update_id: 10, callback_query: { id: "prev", from, data: "or:p:0", message: { message_id: 9, chat, date: 0 } } });
+    assert.match(messages.at(-1)!.text, /Page 1 of 2/);
+    await bot.handle({ update_id: 11, callback_query: { id: "old", from, data: "or:p:999", message: { message_id: 9, chat, date: 0 } } });
+    assert.match(messages.at(-1)!.text, /Page 2 of 2/);
     assert.equal(reviewPage([{ ...item, state: "closed" }]).length, 0);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
