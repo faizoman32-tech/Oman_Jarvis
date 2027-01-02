@@ -6,6 +6,7 @@
 
 export type TelegramUser = { id: number; is_bot?: boolean; first_name?: string; username?: string };
 export type TelegramChat = { id: number; type: "private" | "group" | "supergroup" | "channel" };
+export type TelegramPhoto = { file_id: string; width: number; height: number; file_size?: number };
 export type TelegramMessage = {
   message_id: number;
   from?: TelegramUser;
@@ -13,6 +14,7 @@ export type TelegramMessage = {
   date: number;
   text?: string;
   caption?: string;
+  photo?: TelegramPhoto[];
   document?: { file_id: string; file_size?: number; file_name?: string; mime_type?: string };
   voice?: { file_id: string; file_size?: number; duration: number };
   audio?: { file_id: string; file_size?: number; duration: number; mime_type?: string; file_name?: string };
