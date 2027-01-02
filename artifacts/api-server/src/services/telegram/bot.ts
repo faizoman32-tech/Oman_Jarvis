@@ -3,6 +3,7 @@ import { extractText } from "../documents";
 import { orbitStore, orbitStates, formatOrbit, codeSearchReply, reviewTransitions, reviewPagination, type OrbitState, type Orbit } from "../orbit";
 import { getResume, saveResume } from "../resume";
 import { getTelegramLanguage, parseReplyLanguage, setTelegramLanguage } from "../telegram-language";
+import { getVoiceLanguage, setVoiceLanguage } from "../voice-language";
 import { addReplyStyleRule, readReplyStyle } from "../reply-style";
 import { parseReminder, defaultTimeZone } from "../reminder-time";
 import { reminderStore } from "../reminders";
@@ -83,7 +84,7 @@ const HELP = [
   "/new - start a new conversation",
   "/help - show this message",
   "/status - show Jarvis availability",
-  "/orbit review - review saved Opportunities", "/orbit find [role and city] - find opportunities", "/orbit match [role and city] - rank using your Profile Pack", "/orbit list - view saved opportunities", "/pack - check your Profile Pack", "Send a voice note for transcription when configured.",
+  "/orbit review - review saved Opportunities", "/orbit find [role and city] - find opportunities", "/orbit match [role and city] - rank using your Profile Pack", "/orbit list - view saved opportunities", "/pack - check your Profile Pack", "/voice ml - transcribe Malayalam; /voice auto - detect language", "Send a voice note to talk to Jarvis.",
   "",
   "Actions that need your approval come with Approve and Reject buttons.",
 ].join("\n");
@@ -374,7 +375,7 @@ export class TelegramBot {
         const audio = await client.downloadVoice(audioNote.file_id);
         stage = "transcription";
         const format: VoiceFormat = message.audio ? audioFormat(message.audio.mime_type, message.audio.file_name) : "ogg";
-        text = sanitizeConversationText(await transcribeVoice(audio, format));
+        text = sanitizeConversationText(await transcribeVoice(audio, format, await getVoiceLanguage(chatId)));
         await client.sendMessage(chatId, "Voice transcript: " + text);
       } catch (error) {
         this.options.log.warn({ updateId, stage, errorName: error instanceof Error ? error.name : "unknown" }, "Telegram audio processing failed");
@@ -409,6 +410,21 @@ export class TelegramBot {
       await client.sendMessage(chatId, resume ? "Profile Pack: " + resume.name + ". Send a new document with caption /pack to replace it." : "No Profile Pack saved. Send a PDF, DOC or DOCX as a document with caption /pack.");
       return;
     }
+    if (/^\/voice(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const value = text.replace(/^\/voice(?:@\w+)?\s*/i, "").trim();
+      if (!value) {
+        await client.sendMessage(chatId, "Voice language: " + await getVoiceLanguage(chatId) + ". Use /voice ml, /voice en, or /voice auto.");
+        return;
+      }
+      if (value.toLowerCase() !== "auto" && !parseReplyLanguage(value)) {
+        await client.sendMessage(chatId, "Unknown language. Use /voice ml, /voice Malayalam, or /voice auto.");
+        return;
+      }
+      await setVoiceLanguage(chatId, value);
+      await client.sendMessage(chatId, "Voice language set to " + await getVoiceLanguage(chatId) + ".");
+      return;
+    }
+
     if (/^\/language(?:@\w+)?(?:\s|$)/i.test(text)) {
       const value = text.replace(/^\/language(?:@\w+)?\s*/i, "").trim();
       if (!value) {

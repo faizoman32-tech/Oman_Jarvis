@@ -34,16 +34,17 @@ export function isTranscriptionConfigured(): boolean {
 }
 
 export type VoiceFormat = "ogg" | "mp3" | "m4a" | "wav" | "webm";
-async function transcribeLocally(audio: Uint8Array, format: VoiceFormat): Promise<string> {
+async function transcribeLocally(audio: Uint8Array, format: VoiceFormat, language: string): Promise<string> {
   const local = localVoice();
   if (!local) throw new Error("Local voice tools are not installed.");
   return new Promise((resolveText, reject) => {
-    const child = spawn(local.python, [local.script, format], {
+    const child = spawn(local.python, [local.script, format, language], {
       windowsHide: true, env: { ...process.env, PYTHONUTF8: "1" }, stdio: ["pipe", "pipe", "pipe"],
     });
     let output = "";
     const timer = setTimeout(() => { child.kill(); reject(new Error("Local transcription timed out.")); }, 300000);
-    child.stdout.on("data", (chunk: Buffer) => { if (output.length < 100000) output += chunk.toString("utf8"); });
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => { if (output.length < 100000) output += chunk; });
     child.stderr.resume();
     child.stdin.on("error", () => undefined);
     child.on("error", () => { clearTimeout(timer); reject(new Error("Local transcription could not start.")); });
@@ -60,14 +61,17 @@ async function transcribeLocally(audio: Uint8Array, format: VoiceFormat): Promis
   });
 }
 
-export async function transcribeVoice(audio: Uint8Array, format: VoiceFormat = "ogg"): Promise<string> {
-  if (voiceProvider() === "local") return transcribeLocally(audio, format);
+export async function transcribeVoice(audio: Uint8Array, format: VoiceFormat = "ogg", language = "ml"): Promise<string> {
+  if (!/^(?:auto|[a-z]{2,3})$/.test(language)) throw new Error("Invalid voice language.");
+  if (!audio.length || audio.length > 20 * 1024 * 1024) throw new Error("Invalid voice note size.");
+  if (voiceProvider() === "local") return transcribeLocally(audio, format, language);
   const key = process.env.GROQ_API_KEY?.trim();
   if (voiceProvider() !== "groq" || !key) throw new Error("Voice transcription is not configured.");
   const form = new FormData();
   form.append("file", new Blob([new Uint8Array(audio)], { type: "audio/" + format }), "voice." + format);
   form.append("model", "whisper-large-v3-turbo");
   form.append("response_format", "json");
+  if (language !== "auto") form.append("language", language);
   try {
     const response = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
       method: "POST", headers: { Authorization: "Bearer " + key }, body: form, signal: AbortSignal.timeout(60000),

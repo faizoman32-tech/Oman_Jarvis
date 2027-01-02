@@ -2,7 +2,7 @@
 
 ## State
 
-The documented milestones now reach Phase 21. Phase 21 adds the coding agent. Phase 19 adds paginated Orbit review. Phase 20 adds an Android-installable web app. Phases 14–18 cover language preferences, assisted form filling, Profile Pack storage and sharing, Orbit matching and tracking, and guided Telegram review. Historical milestones retain the details for earlier phases.
+The documented milestones now reach Phase 22. Phase 22 adds Malayalam-first Telegram voice transcription. Phase 21 adds the coding agent. Phase 19 adds paginated Orbit review. Phase 20 adds an Android-installable web app. Phases 14–18 cover language preferences, assisted form filling, Profile Pack storage and sharing, Orbit matching and tracking, and guided Telegram review. Historical milestones retain the details for earlier phases.
 
 The local API and web app run under PM2 on this Windows PC. Open http://localhost:5000/ on this PC. Telegram polling runs in the API process. GitHub Pages hosts a static preview and does not run the local API.
 

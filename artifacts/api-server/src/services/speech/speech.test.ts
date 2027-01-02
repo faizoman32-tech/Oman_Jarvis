@@ -11,6 +11,7 @@ test("voice transcription sends audio and returns text", async () => {
     assert.ok(init?.body instanceof FormData);
     assert.equal(init.body.get("model"), "whisper-large-v3-turbo");
     assert.ok(init.body.get("file") instanceof Blob);
+    assert.equal(init.body.get("language"), "ml");
     return new Response(JSON.stringify({ text: "Find jobs in Dubai" }), { status: 200 });
   });
   try {
