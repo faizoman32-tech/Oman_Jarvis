@@ -15,3 +15,11 @@ createRoot(document.getElementById('root')!, {
     <App />
   </ErrorBoundary>,
 );
+
+if (import.meta.env.PROD && window.isSecureContext && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    void navigator.serviceWorker.register(import.meta.env.BASE_URL + "sw.js").catch(() => {
+      // The workspace remains available if installation support is unavailable.
+    });
+  });
+}

@@ -2,7 +2,7 @@
 
 ## State
 
-The documented milestones now reach Phase 19. Phase 19 adds paginated Orbit review. Phases 14–18 cover language preferences, assisted form filling, Profile Pack storage and sharing, Orbit matching and tracking, and guided Telegram review. Historical milestones retain the details for earlier phases.
+The documented milestones now reach Phase 20. Phase 19 adds paginated Orbit review. Phase 20 adds an Android-installable web app. Phases 14–18 cover language preferences, assisted form filling, Profile Pack storage and sharing, Orbit matching and tracking, and guided Telegram review. Historical milestones retain the details for earlier phases.
 
 The local API and web app run under PM2 on this Windows PC. Open http://localhost:5000/ on this PC. Telegram polling runs in the API process. GitHub Pages hosts a static preview and does not run the local API.
 
@@ -40,8 +40,12 @@ Use **Opportunity** for a listing and **Profile Pack** for the saved document. U
 
 ## Prompt for the next assistant
 
-Continue the Jarvis project in the current workspace. Read this handover and the latest milestones first. The documented milestones reach Phase 19. Preserve the user's Opportunity and Profile Pack terminology in user-facing replies. Follow the user's Bylaws within applicable limits. Inspect current state before changing files, preserve existing work, and verify changes locally. Keep milestone records and report what was verified and what still needs live user interaction. Do not claim a site submission, phone delivery or provider integration without evidence. If no further phase is defined, report the remaining concrete checks and ask for the next goal. Update this handover before ending the session.
+Continue the Jarvis project in the current workspace. Read this handover and the latest milestones first. The documented milestones reach Phase 20. Preserve the user's Opportunity and Profile Pack terminology in user-facing replies. Follow the user's Bylaws within applicable limits. Inspect current state before changing files, preserve existing work, and verify changes locally. Keep milestone records and report what was verified and what still needs live user interaction. Do not claim a site submission, phone delivery or provider integration without evidence. If no further phase is defined, report the remaining concrete checks and ask for the next goal. Update this handover before ending the session.
 
 ## Verification at handover
 
 API typecheck passed. API suite passed 363 tests. Web typecheck, 5 tests and production build passed. The build emitted existing source-map and module directive warnings. Local health and Telegram polling responded. Guided review and reminder scheduling were exercised with a local Telegram simulation.
+
+## Android
+
+See Phase 20 Android installable workspace.md. The PWA is built locally. HTTPS hosting and a compatible live API are still needed for phone use. No cloud deployment or physical phone test was performed.
