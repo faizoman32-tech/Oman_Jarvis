@@ -1,3 +1,4 @@
+import { codingTools } from "./coding-agent";
 import { calculatorTool } from "./calculator";
 import { getCurrentTimeTool } from "./get-current-time";
 import { forgetMemoryTool, rememberMemoryTool } from "./memory-tools";
@@ -27,6 +28,7 @@ export function createToolRegistry(): ToolRegistry {
     registry.register(webSearchTool);
   }
   registry.register(fileOpsTool);
+  for (const tool of codingTools) registry.register(tool);
   for (const tool of operationalTools) registry.register(tool);
   for (const tool of documentTools) registry.register(tool);
   for (const tool of documentAiTools) registry.register(tool);

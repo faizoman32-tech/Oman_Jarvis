@@ -59,3 +59,5 @@ export async function runProjectCommand(command: string): Promise<{ output: stri
     });
   });
 }
+
+export function projectDirectory(): string { return root; }

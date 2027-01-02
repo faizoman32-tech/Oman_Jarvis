@@ -1,3 +1,4 @@
+import { CodingAgentPanel } from "./coding-agent-panel";
 import { useEffect, useState } from 'react';
 
 type Draft = { text: string; saved: string };
@@ -23,7 +24,7 @@ function FileTree({ names, open, prefix = '' }: { names: string[]; open: (name: 
   })}</div>;
 }
 export function WorkspacePanel({ onClose }: { onClose: () => void }) {
-  const [section, setSection] = useState<'workspace' | 'reminders'>('workspace');
+  const [section, setSection] = useState<'agent' | 'workspace' | 'reminders'>('agent');
   const [files, setFiles] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [current, setCurrent] = useState('');
@@ -103,12 +104,21 @@ export function WorkspacePanel({ onClose }: { onClose: () => void }) {
       <section role="dialog" aria-modal="true" aria-label="Jarvis workspace" className="flex h-full w-full max-w-6xl flex-col gap-3 overflow-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4">
         <header className="flex flex-wrap items-center gap-2">
           <h2 className="mr-auto text-xl font-bold">Jarvis workspace</h2>
+          <button className={button} onClick={() => setSection('agent')}>Coding agent</button>
           <button className={button} onClick={() => setSection('workspace')}>IDE &amp; terminal</button>
           <button className={button} onClick={() => { setSection('reminders'); void refreshReminders().catch(report); }}>Reminders</button>
           <button className={button} disabled={busy} onClick={onClose}>Close</button>
         </header>
         {notice && <p role="status" className="text-sm">{notice}</p>}
-        {section === 'workspace' ? <>
+        {section === 'agent' ? <CodingAgentPanel onFilesChanged={names => {
+          const dirty = names.filter(name => drafts[name] && drafts[name].text !== drafts[name].saved);
+          const clean = names.filter(name => !dirty.includes(name));
+          setDrafts(previous => Object.fromEntries(Object.entries(previous).filter(([name]) => !clean.includes(name))));
+          if (clean.includes(current)) setCurrent('');
+          setProposal(null);
+          if (dirty.length) setNotice('Unsaved editor drafts were kept. Review them before saving over agent changes.');
+          void refreshFiles().catch(report);
+        }} openEditor={() => setSection('workspace')} /> : section === 'workspace' ? <>
           <div className="flex min-h-64 flex-1 flex-col gap-3 md:flex-row">
             <aside className="flex w-full flex-col gap-2 overflow-auto md:w-56">
               <h3 className="font-semibold">Project files</h3>

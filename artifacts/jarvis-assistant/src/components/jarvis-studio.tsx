@@ -8,7 +8,7 @@ const team: Array<{ kind: CharacterKind; name: string; skill: string; prompt: st
   { kind: 'orange', name: 'Builder', skill: 'Code & create', prompt: 'Help me plan a small app.' },
 ];
 
-export function JarvisStudio({ compact, status, onPrompt }: { compact: boolean; status: string; onPrompt: (prompt: string) => void }) {
+export function JarvisStudio({ compact, status, onPrompt, onOpenAgent }: { compact: boolean; status: string; onPrompt: (prompt: string) => void; onOpenAgent: () => void }) {
   return (
     <section className={`jarvis-studio ${compact ? 'jarvis-studio--compact' : ''}`} aria-label="Jarvis workspace">
       <div className="studio-hero">
@@ -26,7 +26,7 @@ export function JarvisStudio({ compact, status, onPrompt }: { compact: boolean; 
           <div className="studio-team-heading"><h2>Meet your toolkit</h2><span>Choose a starting point</span></div>
           <div className="studio-team-grid">
             {team.map(person => (
-              <button key={person.kind} type="button" className={`studio-card studio-card--${person.kind}`} onClick={() => onPrompt(person.prompt)}>
+              <button key={person.kind} type="button" className={`studio-card studio-card--${person.kind}`} onClick={() => person.kind === 'orange' ? onOpenAgent() : onPrompt(person.prompt)}>
                 <JarvisCharacter kind={person.kind} className="studio-character" />
                 <span className="studio-card-name">{person.name}</span>
                 <span className="studio-card-skill">{person.skill}</span>

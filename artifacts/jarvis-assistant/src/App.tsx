@@ -1487,7 +1487,7 @@ function Home() {
                 Your private command centre for the workday.
               </p>
             </div>
-            <button type="button" onClick={() => { setSidebarOpen(false); setWorkspaceOpen(true); }} className="mt-2 flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2.5 text-left text-[12px] font-semibold hover:bg-[hsl(var(--sidebar-accent))]"><FileText size={14} /> IDE, terminal &amp; reminders</button>
+            <button type="button" onClick={() => { setSidebarOpen(false); setWorkspaceOpen(true); }} className="mt-2 flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2.5 text-left text-[12px] font-semibold hover:bg-[hsl(var(--sidebar-accent))]"><FileText size={14} /> Coding agent &amp; IDE</button>
             <button type="button" onClick={() => { setSidebarOpen(false); setBylawsOpen(true); }} className="mt-2 flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2.5 text-left text-[12px] font-semibold hover:bg-[hsl(var(--sidebar-accent))]"><FileText size={14} /> Bylaws</button>
 <button
               type="button"
@@ -1663,6 +1663,7 @@ function Home() {
               compact={messages.some(message => !message.id.startsWith('welcome'))}
               status={listening ? 'listening' : assistantStatus}
               onPrompt={prompt => handleSend(prompt)}
+              onOpenAgent={() => setWorkspaceOpen(true)}
             />
             <section className={`flex-1 space-y-6 ${messages.some(message => !message.id.startsWith('welcome')) ? 'pb-36' : 'pb-3'}`} aria-label="Assistant conversation">
               {messages.filter(message => !message.id.startsWith('welcome')).map((message) => (

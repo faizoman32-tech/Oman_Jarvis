@@ -1,3 +1,4 @@
+import codingAgentRouter from "./coding-agent";
 import workspaceRouter from "./workspace";
 import remindersRouter from "./reminders";
 import bylawsRouter from "./bylaws";
@@ -18,6 +19,7 @@ publicRouter.use(googleCallbackRouter);
 
 const protectedRouter: IRouter = Router();
 protectedRouter.use(workspaceRouter);
+protectedRouter.use(codingAgentRouter);
 protectedRouter.use(remindersRouter);
 protectedRouter.use(bylawsRouter);
 protectedRouter.use(assistantRouter);
