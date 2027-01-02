@@ -42,7 +42,8 @@ import { BylawsPanel } from '@/components/bylaws-panel';
 import { IntegrationsPanel } from '@/components/integrations-panel';
 import { BrowserPanel } from '@/components/browser-panel';
 import { Globe } from 'lucide-react';
-import { HudCore } from '@/components/hud-core';
+import { JarvisStudio } from '@/components/jarvis-studio';
+import { JarvisCharacter } from '@/components/jarvis-character';
 import { useTwoStepConfirm } from '@/lib/two-step-confirm';
 import { Archive, ArchiveRestore, FileText, Loader2, Menu, Paperclip, Plug } from 'lucide-react';
 import {
@@ -114,11 +115,6 @@ type ConversationDetail = {
   }>;
 };
 
-type LegacyMigrationProgress = {
-  conversationId: string;
-  nextMessageIndex: number;
-};
-
 type AssistantStatus = 'online' | 'thinking' | 'speaking' | 'error';
 type PendingApproval = { id: string; toolName: string; title: string; summary: string; expiresAt: string; conversationId?: string; runId?: string };
 type ConversationRun = { id: string; status: string; pendingApproval?: StreamApproval };
@@ -171,65 +167,6 @@ export const welcomeMessage: ChatMessage = {
 const CONVERSATION_STORAGE_KEY = 'jarvis-assistant-conversation-v1';
 const ACTIVE_CONVERSATION_STORAGE_KEY = 'jarvis-assistant-active-conversation-v1';
 const LANGUAGE_STORAGE_KEY = 'jarvis-assistant-language-v1';
-const CONVERSATION_MIGRATION_STORAGE_KEY = 'jarvis-assistant-conversation-migration-v1';
-const MAX_STORED_MESSAGES = 100;
-
-function getLegacyMigrationProgress(): LegacyMigrationProgress | null {
-  if (typeof window === 'undefined') return null;
-  const raw = window.localStorage.getItem(CONVERSATION_MIGRATION_STORAGE_KEY);
-  if (!raw || raw === 'complete') return null;
-
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (
-      value &&
-      typeof value === 'object' &&
-      typeof (value as { conversationId?: unknown }).conversationId === 'string' &&
-      typeof (value as { nextMessageIndex?: unknown }).nextMessageIndex === 'number' &&
-      Number.isInteger((value as { nextMessageIndex: number }).nextMessageIndex) &&
-      (value as { nextMessageIndex: number }).nextMessageIndex >= 0
-    ) {
-      return value as LegacyMigrationProgress;
-    }
-  } catch {
-    // A malformed legacy marker is treated as an unfinished migration.
-  }
-  return null;
-}
-
-function loadPersistedMessages(): ChatMessage[] {
-  if (typeof window === 'undefined') return [welcomeMessage];
-
-  try {
-    const raw = window.localStorage.getItem(CONVERSATION_STORAGE_KEY);
-    if (!raw) return [welcomeMessage];
-
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [welcomeMessage];
-
-    const messages = parsed
-      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-      .map((item, index): ChatMessage | null => {
-        const role = item.role === 'user' || item.role === 'assistant' ? item.role : null;
-        const content = typeof item.content === 'string' ? item.content.trim().slice(0, 4000) : '';
-        if (!role || !content) return null;
-
-        return {
-          id: typeof item.id === 'string' && item.id ? item.id : `stored-${index}`,
-          role,
-          content,
-          timestamp: typeof item.timestamp === 'string' && item.timestamp ? item.timestamp : now(),
-        };
-      })
-      .filter((item): item is ChatMessage => item !== null)
-      .slice(-MAX_STORED_MESSAGES);
-
-    return messages.length > 0 ? messages : [welcomeMessage];
-  } catch {
-    return [welcomeMessage];
-  }
-}
-
 function getAssistantErrorMessage(error: unknown): string {
   if (error && typeof error === 'object') {
     const data = (error as { data?: unknown }).data;
@@ -289,12 +226,6 @@ function recognitionErrorMessage(error: string): {
   }
 }
 
-const starterPrompts = [
-  { label: 'Today’s priorities', prompt: 'What should I focus on first today?' },
-  { label: 'Follow-up message', prompt: 'Draft a polite follow-up for something still pending.' },
-  { label: 'Malayalam help', prompt: 'ഒരു ഉപഭോക്താവിന് അയക്കാൻ ഒരു ചെറിയ സന്ദേശം തയ്യാറാക്കൂ.' },
-];
-
 const memoryCategories = [
   'Personal',
   'Preference',
@@ -318,41 +249,18 @@ type MemoryDraft = {
 
 function AppLogo({ compact = false }: { compact?: boolean }) {
   return (
-    <div className={compact ? 'flex items-center gap-2' : 'flex items-center gap-3'}>
-      <div className="relative grid size-10 place-items-center rounded-full border border-[hsl(var(--primary)/0.7)] bg-[hsl(var(--primary)/0.1)] text-[hsl(var(--primary))] shadow-[0_0_18px_hsl(188_100%_55%_/_0.45),inset_0_0_12px_hsl(188_100%_55%_/_0.35)]">
-        <div className="hud-spin-reverse absolute inset-[3px] rounded-full border border-dashed border-[hsl(var(--primary)/0.55)]" />
-        <span className="hud-glow-text font-serif text-[15px] font-bold">J</span>
-        <span className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-[hsl(var(--accent))] shadow-[0_0_8px_hsl(42_100%_58%)]" />
-      </div>
-      <div>
-        <p className={`hud-title font-serif text-[18px] font-bold uppercase leading-none tracking-[0.18em] ${compact ? 'hidden sm:block' : ''}`}>
-          Jarvis
-        </p>
-        {!compact && (
-          <p className="mt-1.5 font-mono text-[9px] uppercase tracking-[0.24em] text-[hsl(var(--muted-foreground))]">
-            personal operations
-          </p>
-        )}
-      </div>
+    <div className="studio-logo">
+      <span className="studio-logo-mark"><JarvisCharacter kind="pink" /></span>
+      <span className={compact ? 'hidden sm:block' : ''}>
+        <strong>Jarvis</strong>
+        {!compact && <small>Personal workspace</small>}
+      </span>
     </div>
   );
 }
-
 function StatusDot({ online = true }: { online?: boolean }) {
-  return (
-    <span className="relative inline-flex size-2.5">
-      {online && (
-        <span className="absolute inline-flex size-full animate-ping rounded-full bg-[hsl(var(--primary)/0.45)]" />
-      )}
-      <span
-        className={`relative inline-flex size-2.5 rounded-full ${
-          online ? 'bg-[hsl(var(--primary))]' : 'bg-[hsl(var(--accent))]'
-        }`}
-      />
-    </span>
-  );
+  return <span className={`inline-block size-2.5 rounded-full ${online ? 'bg-emerald-500' : 'bg-amber-500'}`} />;
 }
-
 function MessageBubble({
   message,
   onSpeak,
@@ -919,7 +827,7 @@ function MemoryPanel({
 }
 
 function Home() {
-  const [messages, setMessages] = useState<ChatMessage[]>(loadPersistedMessages);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => [welcomeMessage]);
   const [draft, setDraft] = useState('');
   const [language, setLanguage] = useState<Language>(() => {
     try {
@@ -1498,23 +1406,14 @@ function Home() {
   }, [speechAvailable]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        CONVERSATION_STORAGE_KEY,
-        JSON.stringify(messages.slice(-MAX_STORED_MESSAGES)),
-      );
-    } catch {
-      setNotice('Conversation could not be saved on this device.');
-    }
-  }, [messages]);
-
-  useEffect(() => {
     activeConversationIdRef.current = activeConversationId;
   }, [activeConversationId]);
 
   useEffect(() => {
     const initializeConversations = async () => {
       try {
+        window.localStorage.removeItem(CONVERSATION_STORAGE_KEY);
+        window.localStorage.removeItem('jarvis-assistant-conversation-migration-v1');
         const available = await fetchConversations();
         const selectedId = window.localStorage.getItem(ACTIVE_CONVERSATION_STORAGE_KEY);
         if (selectedId && available.some((conversation) => conversation.id === selectedId)) {
@@ -1522,40 +1421,7 @@ function Home() {
           return;
         }
 
-        const storedMessages = loadPersistedMessages().filter(
-          (message) => !(message.role === 'assistant' && message.content === welcomeMessage.content),
-        );
-        const migrationComplete = window.localStorage.getItem(CONVERSATION_MIGRATION_STORAGE_KEY) === 'complete';
-        if (!migrationComplete && storedMessages.length > 0) {
-          let progress = getLegacyMigrationProgress();
-          if (!progress) {
-            const conversation = await createConversationApi('Migrated conversation');
-            progress = { conversationId: conversation.id, nextMessageIndex: 0 };
-            window.localStorage.setItem(CONVERSATION_MIGRATION_STORAGE_KEY, JSON.stringify(progress));
-          }
-
-          const existing = await fetchConversation(progress.conversationId);
-          let nextMessageIndex = progress.nextMessageIndex;
-          while (
-            nextMessageIndex < storedMessages.length &&
-            existing.messages[nextMessageIndex]?.role === storedMessages[nextMessageIndex].role &&
-            existing.messages[nextMessageIndex]?.content === storedMessages[nextMessageIndex].content
-          ) {
-            nextMessageIndex += 1;
-          }
-
-          for (let index = nextMessageIndex; index < storedMessages.length; index += 1) {
-            await persistMessage(progress.conversationId, storedMessages[index]);
-            window.localStorage.setItem(
-              CONVERSATION_MIGRATION_STORAGE_KEY,
-              JSON.stringify({ conversationId: progress.conversationId, nextMessageIndex: index + 1 }),
-            );
-          }
-          window.localStorage.setItem(CONVERSATION_MIGRATION_STORAGE_KEY, 'complete');
-          await loadConversation(progress.conversationId);
-          return;
-        }
-
+        window.localStorage.removeItem(ACTIVE_CONVERSATION_STORAGE_KEY);
         if (available.length > 0) await loadConversation(available[0].id);
       } catch {
         setNotice('Previous conversations could not be loaded.');
@@ -1601,9 +1467,9 @@ function Home() {
     <div className="jarvis-shell min-h-[100dvh] text-[hsl(var(--foreground))]">
       <div className="mx-auto flex min-h-[100dvh] max-w-[1500px]">
         {sidebarOpen && (
-          <div className="fixed inset-0 z-40 bg-[hsl(214_80%_2%/0.7)] backdrop-blur-sm md:hidden" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
+          <div className="fixed inset-0 z-40 bg-[hsl(214_80%_2%/0.7)] backdrop-blur-sm lg:hidden" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
         )}
-        <aside className={`${sidebarOpen ? 'fixed inset-y-0 left-0 z-50 flex overflow-y-auto shadow-[0_0_40px_hsl(188_100%_55%_/_0.25)]' : 'hidden'} w-[260px] shrink-0 flex-col border-r border-[hsl(var(--sidebar-border))] bg-[hsl(var(--sidebar))] px-5 py-6 text-[hsl(var(--sidebar-foreground))] md:static md:z-auto md:flex md:w-[248px] md:shadow-none`} data-testid="sidebar">
+        <aside className={`${sidebarOpen ? 'fixed inset-y-0 left-0 z-50 flex overflow-y-auto shadow-[0_0_40px_hsl(188_100%_55%_/_0.25)]' : 'hidden'} w-[260px] shrink-0 flex-col border-r border-[hsl(var(--sidebar-border))] bg-[hsl(var(--sidebar))] px-5 py-6 text-[hsl(var(--sidebar-foreground))] lg:static lg:z-auto lg:flex lg:w-[248px] lg:shadow-none`} data-testid="sidebar">
           <AppLogo />
           <div className="mt-12">
             <p className="px-2 font-mono text-[9px] uppercase tracking-[0.21em] text-[hsl(var(--sidebar-foreground)/0.45)]">
@@ -1717,8 +1583,8 @@ function Home() {
 
         <main className="flex min-w-0 flex-1 flex-col">
           {pagesPreview && <div role="status" className="border-b border-[hsl(var(--border))] bg-[hsl(var(--primary)/0.1)] px-4 py-3 text-sm sm:px-7">GitHub Pages preview · The Jarvis API is hosted separately. Chat and browser controls are available in the local app.</div>}
-          <header className="flex items-center justify-between border-b border-[hsl(var(--border)/0.76)] bg-[hsl(var(--background)/0.72)] px-4 py-4 backdrop-blur-xl sm:px-7 lg:px-10">
-            <div className="flex items-center gap-2.5 md:hidden">
+          <header className="studio-header flex items-center justify-between border-b border-[hsl(var(--border)/0.76)] bg-[hsl(var(--background)/0.72)] px-4 py-4 backdrop-blur-xl sm:px-7 lg:px-10">
+            <div className="flex items-center gap-2.5 lg:hidden">
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
@@ -1730,7 +1596,7 @@ function Home() {
               </button>
               <AppLogo compact />
             </div>
-            <div className="hidden items-center gap-2 md:flex">
+            <div className="hidden items-center gap-2 lg:flex">
               <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[hsl(var(--muted-foreground))]">
                 current channel
               </span>
@@ -1793,39 +1659,13 @@ function Home() {
           </header>
 
           <div className="mx-auto flex w-full max-w-[900px] flex-1 flex-col px-4 sm:px-7 lg:px-10">
-            <section className="flex items-end justify-between gap-5 pb-6 pt-8 sm:pb-8 sm:pt-12">
-              <div>
-                <div className="mb-3 flex items-center gap-2 font-mono text-[9px] uppercase tracking-[0.18em] text-[hsl(var(--muted-foreground))]">
-                  <StatusDot online={assistantStatus !== 'error'} />
-                  <span data-testid="status-assistant">
-                    {assistantStatus === 'thinking'
-                      ? 'thinking'
-                      : assistantStatus === 'speaking'
-                        ? 'speaking'
-                        : assistantStatus === 'error'
-                          ? 'error'
-                          : 'online'}
-                  </span>
-                </div>
-                <h1 className="hud-boot font-serif text-[clamp(1.7rem,5.5vw,3rem)] font-bold uppercase leading-[1.05] tracking-[0.06em]">
-                  <span className="hud-title">Systems online</span>
-                  <br />
-                  <span className="text-[clamp(1rem,2.6vw,1.35rem)] font-semibold normal-case tracking-[0.04em] text-[hsl(var(--accent))]">
-                    What do you need, Oman?
-                  </span>
-                </h1>
-                <div className="hud-divider mt-4 max-w-[420px]" />
-                <p className="mt-3 max-w-[420px] font-mono text-[11px] uppercase leading-relaxed tracking-[0.12em] text-[hsl(var(--muted-foreground))]">
-                  Memory · Gmail · Sheets · Telegram · Docs
-                </p>
-              </div>
-              <div className="hud-boot origin-bottom-right scale-[0.68] pb-6 sm:scale-100">
-                <HudCore state={listening ? 'listening' : assistantStatus} size={156} />
-              </div>
-            </section>
-
-            <section className="flex-1 space-y-6 pb-36" aria-label="Assistant conversation">
-              {messages.map((message) => (
+            <JarvisStudio
+              compact={messages.some(message => !message.id.startsWith('welcome'))}
+              status={listening ? 'listening' : assistantStatus}
+              onPrompt={prompt => handleSend(prompt)}
+            />
+            <section className={`flex-1 space-y-6 ${messages.some(message => !message.id.startsWith('welcome')) ? 'pb-36' : 'pb-3'}`} aria-label="Assistant conversation">
+              {messages.filter(message => !message.id.startsWith('welcome')).map((message) => (
                 <MessageBubble
                   key={message.id}
                   message={message}
@@ -1865,27 +1705,6 @@ function Home() {
                   </div>
                 );
               })()}
-
-              {messages.length === 1 && !working && (
-                <div className="message-in ml-11 mt-8">
-                  <p className="mb-2 font-mono text-[9px] uppercase tracking-[0.16em] text-[hsl(var(--muted-foreground))]">
-                    Try asking
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {starterPrompts.map((item) => (
-                      <button
-                        type="button"
-                        key={item.label}
-                        onClick={() => handleSend(item.prompt)}
-                        className="rounded-full border border-[hsl(var(--border))] bg-[hsl(var(--card)/0.65)] px-3 py-2 text-left text-[11px] font-semibold transition-all hover:-translate-y-0.5 hover:border-[hsl(var(--primary)/0.55)] hover:bg-[hsl(var(--primary)/0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
-                        data-testid={`button-starter-${item.label.toLowerCase().replaceAll(' ', '-')}`}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
 
               {working && (
                 <div className="message-in flex gap-3" data-testid="status-thinking">

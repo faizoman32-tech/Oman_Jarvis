@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&family=Orbitron:wght@500;600;700;800&family=Share+Tech+Mono&family=Noto+Sans+Malayalam:wght@400;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=Exo+2:wght@400;500;600;700&family=Orbitron:wght@500;600;700;800&family=Share+Tech+Mono&family=Noto+Sans+Malayalam:wght@400;600&display=swap');
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @plugin "@tailwindcss/typography";
@@ -601,4 +601,122 @@ button, textarea {
   .border.hover-elevate:not(.no-hover-interaction-elevate)::after {
     inset: -1px;
   }
+}
+
+/* Jarvis workspace — warm, character-led visual system */
+:root, .dark {
+  color-scheme: light;
+  --background: 38 38% 96%;
+  --foreground: 260 23% 15%;
+  --card: 0 0% 100%;
+  --card-foreground: 260 23% 15%;
+  --card-border: 33 23% 86%;
+  --border: 32 22% 83%;
+  --input: 32 22% 83%;
+  --sidebar: 37 35% 93%;
+  --sidebar-foreground: 260 23% 18%;
+  --sidebar-border: 32 21% 84%;
+  --sidebar-primary: 330 76% 47%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 329 65% 89%;
+  --sidebar-accent-foreground: 326 47% 20%;
+  --sidebar-ring: 330 76% 47%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 260 23% 15%;
+  --popover-border: 32 22% 83%;
+  --primary: 330 76% 47%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 270 65% 91%;
+  --secondary-foreground: 263 37% 22%;
+  --muted: 35 28% 90%;
+  --muted-foreground: 258 12% 38%;
+  --accent: 43 94% 72%;
+  --accent-foreground: 260 23% 15%;
+  --ring: 330 76% 47%;
+  --app-font-sans: 'Figtree', 'Noto Sans Malayalam', system-ui, sans-serif;
+  --app-font-serif: 'Bricolage Grotesque', 'Figtree', 'Noto Sans Malayalam', system-ui, sans-serif;
+  --app-font-mono: 'Figtree', 'Noto Sans Malayalam', system-ui, sans-serif;
+}
+body { background: hsl(var(--background)); }
+body::after { display: none; }
+.jarvis-shell { background-image: none; }
+.studio-logo { display: flex; align-items: center; gap: 10px; }
+.studio-logo-mark { display: grid; place-items: center; width: 43px; height: 43px; border-radius: 15px; background: linear-gradient(135deg,#ffc6df,#ffad8a); overflow: hidden; }
+.studio-logo-mark svg { width: 38px; height: 40px; }
+.studio-logo strong { display: block; font-family: var(--app-font-serif); font-size: 23px; font-weight: 800; line-height: 1; letter-spacing: -.07em; }
+.studio-logo small { display: block; margin-top: 4px; color: hsl(var(--muted-foreground)); font-size: 11px; font-weight: 600; }
+.jarvis-studio { padding: 24px 0 28px; }
+.studio-hero { position: relative; isolation: isolate; overflow: hidden; display: flex; align-items: center; justify-content: space-between; min-height: 235px; padding: 28px 38px; border: 1px solid #eab3c5; border-radius: 30px; background: linear-gradient(112deg,#ffb8d7 0%,#ffc6bc 43%,#ffe393 73%,#c6edb0 100%); color: #272130; }
+.studio-hero-copy { position: relative; z-index: 2; }
+.studio-status { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 99px; background: #ffffffa3; font-size: 12px; font-weight: 700; text-transform: capitalize; }
+.studio-dot { width: 8px; height: 8px; border-radius: 50%; background: #29966d; }
+.studio-dot--error { background: #c43d59; }
+.studio-hero h1 { margin: 6px 0 0; font-family: var(--app-font-serif); font-size: clamp(62px, 9vw, 130px); font-weight: 800; line-height: .94; letter-spacing: -.09em; }
+.studio-hero h1 span { color: #ad346d; }
+.studio-hero p { margin: 13px 0 0; font-size: clamp(15px,2vw,22px); font-weight: 650; letter-spacing: -.03em; }
+.studio-hero-art { position: relative; z-index: 1; width: clamp(135px, 26%, 220px); flex: 0 0 auto; margin: -16px 4% -14px 0; transform: rotate(8deg); }
+.studio-hero-art svg { display: block; width: 100%; filter: drop-shadow(0 12px 12px #b75a7b38); }
+.studio-orbit { position: absolute; z-index: -1; border: 1px solid #ffffff6b; border-radius: 50%; pointer-events: none; }
+.studio-orbit--one { width: 310px; height: 310px; right: -55px; top: -160px; }
+.studio-orbit--two { width: 430px; height: 430px; right: -100px; top: -205px; }
+.studio-team { margin-top: 24px; }
+.studio-team-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.studio-team-heading h2 { font-family: var(--app-font-serif); font-size: clamp(23px,3vw,34px); line-height: 1; font-weight: 800; letter-spacing: -.06em; }
+.studio-team-heading span { color: hsl(var(--muted-foreground)); font-size: 12px; font-weight: 600; }
+.studio-team-grid { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 10px; }
+.studio-card { display: flex; flex-direction: column; align-items: center; min-width: 0; padding: 10px 4px 13px; border: 1px solid #ffffffb0; border-radius: 22px; color: #272130; transition: transform .18s ease, box-shadow .18s ease; }
+.studio-card:hover { transform: translateY(-4px); box-shadow: 0 8px 16px #4d365526; }
+.studio-card:focus-visible { outline: 3px solid hsl(var(--ring)); outline-offset: 3px; }
+.studio-card--blue { background: linear-gradient(150deg,#acd5ff,#eab1df); }
+.studio-card--green { background: linear-gradient(150deg,#d5f18e,#77d9ba); }
+.studio-card--pink { background: linear-gradient(150deg,#ff91be,#ffb392); }
+.studio-card--yellow { background: linear-gradient(150deg,#ffe77c,#ffab87); }
+.studio-card--orange { background: linear-gradient(150deg,#ffb05f,#f578ad); }
+.studio-character { width: min(100%,105px); height: auto; margin-bottom: 2px; }
+.studio-card-name { font-family: var(--app-font-serif); font-size: clamp(13px,1.6vw,18px); font-weight: 800; letter-spacing: -.04em; }
+.studio-card-skill { font-size: clamp(9px,1.1vw,12px); font-weight: 600; text-align: center; }
+.jarvis-studio--compact { padding: 16px 0 8px; }
+.jarvis-studio--compact .studio-hero { min-height: 0; padding: 12px 20px; border-radius: 20px; }
+.jarvis-studio--compact .studio-status, .jarvis-studio--compact .studio-hero p, .jarvis-studio--compact .studio-orbit { display: none; }
+.jarvis-studio--compact h1 { font-size: 34px; margin: 0; }
+.hud-title, .hud-glow-text { background: none; -webkit-text-fill-color: currentColor; text-shadow: none; }
+.hud-bubble-assistant { background: #fff; border: 1px solid #ded5d1; color: #272130; }
+.hud-bubble-user { background: #f9d6e7; border: 1px solid #e9b4cc; color: #342139; }
+@media (max-width: 640px) {
+  .jarvis-studio { padding: 15px 0 20px; }
+  .studio-hero { min-height: 155px; border-radius: 22px; padding: 17px; }
+  .studio-hero h1 { font-size: clamp(50px,13vw,76px); }
+  .studio-hero-art { width: 29%; margin-right: 0; }
+  .studio-team-grid { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
+  .studio-character { width: min(100%,72px); }
+  .studio-card { border-radius: 16px; padding: 5px 3px 8px; }
+  .studio-team-heading span { display: none; }
+}
+
+.jarvis-card { background: #fffaf5; border: 1px solid #dfd3ca; box-shadow: 0 3px 12px #47302b0c; backdrop-filter: none; }
+.jarvis-card::before, .jarvis-card::after { display: none; }
+@media (max-width: 1023px) {
+  .studio-header > div:last-child > button:not([data-testid="button-new-conversation"]) { display: none; }
+  .studio-header > div:last-child { gap: 6px; }
+}
+@media (max-width: 480px) {
+  .studio-header { padding: 10px 12px; gap: 8px; }
+  .studio-header .studio-logo strong { font-size: 19px; }
+  .studio-header .studio-logo-mark { width: 32px; height: 32px; }
+  .studio-header > div:last-child > button { display: none; }
+}
+
+@media (max-height: 760px) and (min-width: 641px) {
+  .jarvis-studio:not(.jarvis-studio--compact) { padding: 15px 0 12px; }
+  .jarvis-studio:not(.jarvis-studio--compact) .studio-hero { min-height: 168px; padding: 16px 28px; }
+  .jarvis-studio:not(.jarvis-studio--compact) .studio-hero h1 { font-size: clamp(62px, 7vw, 90px); }
+  .jarvis-studio:not(.jarvis-studio--compact) .studio-hero-art { width: 145px; }
+  .jarvis-studio:not(.jarvis-studio--compact) .studio-hero p { margin-top: 6px; font-size: 16px; }
+  .studio-team { margin-top: 16px; }
+  .studio-character { width: min(100%,76px); }
+  .studio-card { padding: 5px 4px 8px; }
+}
+@media (max-width: 640px) {
+  .studio-team-grid { display: flex; overflow-x: auto; padding: 3px 2px 8px; scroll-snap-type: x proximity; }
+  .studio-card { flex: 0 0 106px; scroll-snap-align: start; }
 }
